@@ -12,6 +12,7 @@ import type {
   IcloudHistoryEntry,
   IcloudSite,
   IcloudState,
+  ProxyState,
 } from "@/ipc/types";
 import { useKeeperStore } from "@/store/keeperStore";
 import { proxyNodeOptions } from "@/lib/proxy-node-labels";
@@ -43,6 +44,17 @@ export const DEFAULT_GLOBAL_CONFIG: IcloudGlobalConfig = {
 export const MAX_ICLOUD_EMAIL_CAP = 100_000;
 export const NETWORK = { direct: "直连", inherit: "跟随网络配置", system: "系统代理" } as const;
 export const MISSING_NODE = "原节点已丢失（不可用）";
+
+/** 弹窗与页面共用的提交锁：同一时刻只允许一个写操作。 */
+export interface MutationProps {
+  disabled: boolean;
+  mutating: boolean;
+  setMutating: (value: boolean) => void;
+}
+
+export function isNodeUnavailable(proxies: ProxyState, id?: string | null): boolean {
+  return id != null && !proxies.nodes.some(node => node.id === id && node.enabled && !node.missing);
+}
 
 export function IcloudProxySelect({
   id,

@@ -12,7 +12,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings2,
   ShieldCheck,
@@ -25,38 +24,14 @@ import {
 import { Page, PageHeader, PageBody } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogCancel,
-} from "@/components/ui/alert-dialog";
 import type {
   IcloudAccountState,
-  IcloudApplyMode,
   IcloudConfig,
-  IcloudConfigSavePayload,
   IcloudEmail,
-  IcloudGlobalConfig,
-  IcloudSite,
   Operation,
 } from "@/ipc/types";
 import { useKeeperStore } from "@/store/keeperStore";
@@ -67,18 +42,14 @@ import {
   USAGE,
   REMOTE,
   STATUS,
-  MODE_LABEL,
   DEFAULT_GLOBAL_CONFIG,
-  MAX_ICLOUD_EMAIL_CAP,
   NETWORK,
   MISSING_NODE,
-  IcloudProxySelect,
   SITE_DOMAIN,
   resolveSite,
   ACTION,
   ACTION_RUNNING_TEXT,
   HISTORY_ACTION_LABELS,
-  controlSelectClass,
   filterSelectClass,
   time,
   searchText,
@@ -98,15 +69,19 @@ import {
   accountTabTag,
   parseDeleteProgress,
   parseBatchProgress,
-  AccountConfigDraft,
-  GlobalConfigDraft,
-  parseOptionalIntInRange,
-  accountConfigToDraft,
-  globalConfigToDraft,
   CombinedHistoryEntry,
   EMPTY_ACCOUNTS,
 } from "./icloud-shared";
 import { IcloudDeleteDialog } from "./icloud-delete-dialog";
+import { IcloudConfigDialog } from "./icloud-config-dialog";
+import { IcloudGlobalConfigDialog } from "./icloud-global-config-dialog";
+import {
+  IcloudAcknowledgeDialog,
+  IcloudAddAccountDialog,
+  IcloudNoteDialog,
+  IcloudRemoveAccountDialog,
+  IcloudRenameAccountDialog,
+} from "./icloud-account-dialogs";
 
 export function IcloudPage() {
   const overview = useKeeperStore(s => s.icloud);
@@ -116,21 +91,13 @@ export function IcloudPage() {
     config.proxyId != null
       ? nodeLabels.get(config.proxyId) ?? MISSING_NODE
       : NETWORK[config.networkMode];
-  const nodeUnavailable = (id?: string | null) =>
-    id != null && !proxies.nodes.some(node => node.id === id && node.enabled && !node.missing);
   const connection = useKeeperStore(s => s.connection);
   const draining = useKeeperStore(s => s.draining);
   const operations = useKeeperStore(s => s.operations);
   const dismissedDeleteOpId = useKeeperStore(s => s.dismissedIcloudDeleteOpId);
   const runOperation = useKeeperStore(s => s.runOperation);
   const refreshIcloud = useKeeperStore(s => s.refreshIcloud);
-  const addIcloudAccount = useKeeperStore(s => s.addIcloudAccount);
-  const renameIcloudAccount = useKeeperStore(s => s.renameIcloudAccount);
-  const removeIcloudAccount = useKeeperStore(s => s.removeIcloudAccount);
-  const saveIcloudConfig = useKeeperStore(s => s.saveIcloudConfig);
-  const saveIcloudGlobalConfig = useKeeperStore(s => s.saveIcloudGlobalConfig);
   const stopIcloudAccount = useKeeperStore(s => s.stopIcloudAccount);
-  const acknowledgeIcloudAccount = useKeeperStore(s => s.acknowledgeIcloudAccount);
   const updateIcloudLocal = useKeeperStore(s => s.updateIcloudLocal);
   const planIcloudDelete = useKeeperStore(s => s.planIcloudDelete);
   const startIcloudDelete = useKeeperStore(s => s.startIcloudDelete);
@@ -159,36 +126,12 @@ export function IcloudPage() {
   const [mutating, setMutating] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
-  // 单账号策略配置弹窗状态
-  const [configOpen, setConfigOpen] = useState(false);
+  // 弹窗目标（草稿与输入状态各自保存在弹窗组件内部，避免击键重渲染整页）
   const [configAccountId, setConfigAccountId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<AccountConfigDraft | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const [siteTouched, setSiteTouched] = useState(false);
-
-  // 全局申请配置弹窗状态
   const [globalConfigOpen, setGlobalConfigOpen] = useState(false);
-  const [globalDraft, setGlobalDraft] = useState<GlobalConfigDraft>(() =>
-    globalConfigToDraft(DEFAULT_GLOBAL_CONFIG)
-  );
-  const [globalDirty, setGlobalDirty] = useState(false);
-  const [applyAllConfirmOpen, setApplyAllConfirmOpen] = useState(false);
-
-  // 账号增删改弹窗状态
   const [addOpen, setAddOpen] = useState(false);
-  const [addName, setAddName] = useState("");
-  const [addSite, setAddSite] = useState<IcloudSite>("cn");
-  const [addProxyId, setAddProxyId] = useState<string | null>(null);
-  const [renameTarget, setRenameTarget] = useState<{
-    accountId: string;
-    draftName: string;
-  } | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<{
-    accountId: string;
-    purgeProfile: boolean;
-  } | null>(null);
-
-  // 本地备注编辑与待核对确认弹窗
+  const [renameAccountId, setRenameAccountId] = useState<string | null>(null);
+  const [removeAccountId, setRemoveAccountId] = useState<string | null>(null);
   const [edit, setEdit] = useState<{
     accountId: string;
     accountDisplayName: string;
@@ -211,10 +154,8 @@ export function IcloudPage() {
   const isOverviewMode = activeTab === "all" || !selectedAccount;
 
   const configAccount = configAccountId ? accountById.get(configAccountId) ?? null : null;
-  const proxyChanged = (draft?.proxyId ?? null) !== (configAccount?.config.proxyId ?? null);
-  const invalidNewBinding = proxyChanged && nodeUnavailable(draft?.proxyId);
-  const renameAccount = renameTarget ? accountById.get(renameTarget.accountId) ?? null : null;
-  const removeAccount = removeTarget ? accountById.get(removeTarget.accountId) ?? null : null;
+  const renameAccount = renameAccountId ? accountById.get(renameAccountId) ?? null : null;
+  const removeAccount = removeAccountId ? accountById.get(removeAccountId) ?? null : null;
   const acknowledgeAccount = acknowledgeAccountId
     ? accountById.get(acknowledgeAccountId) ?? null
     : null;
@@ -234,17 +175,13 @@ export function IcloudPage() {
 
   useEffect(() => {
     if (configAccountId && overview && !accountById.has(configAccountId)) {
-      setConfigOpen(false);
       setConfigAccountId(null);
-      setDraft(null);
-      setDirty(false);
-      setSiteTouched(false);
     }
-    if (renameTarget && overview && !accountById.has(renameTarget.accountId)) {
-      setRenameTarget(null);
+    if (renameAccountId && overview && !accountById.has(renameAccountId)) {
+      setRenameAccountId(null);
     }
-    if (removeTarget && overview && !accountById.has(removeTarget.accountId)) {
-      setRemoveTarget(null);
+    if (removeAccountId && overview && !accountById.has(removeAccountId)) {
+      setRemoveAccountId(null);
     }
     if (
       acknowledgeAccountId &&
@@ -262,35 +199,14 @@ export function IcloudPage() {
     }
   }, [
     configAccountId,
-    renameTarget,
-    removeTarget,
+    renameAccountId,
+    removeAccountId,
     acknowledgeAccountId,
     acknowledgeAccount,
     edit,
     overview,
     accountById,
   ]);
-
-  useEffect(() => {
-    if (!configAccount) return;
-    if (!dirty) {
-      setDraft(accountConfigToDraft(configAccount.config));
-      return;
-    }
-    if (!siteTouched) {
-      setDraft(current =>
-        current && current.site !== configAccount.config.site
-          ? { ...current, site: configAccount.config.site }
-          : current
-      );
-    }
-  }, [configAccount?.config, dirty, siteTouched]);
-
-  useEffect(() => {
-    if (globalConfigOpen && !globalDirty) {
-      setGlobalDraft(globalConfigToDraft(globalConfig));
-    }
-  }, [globalConfig, globalConfigOpen, globalDirty]);
 
   useEffect(() => {
     setPage(0);
@@ -567,110 +483,12 @@ export function IcloudPage() {
   }, [isOverviewMode, selectedAccount, accounts]);
 
   // 操作处理器
-  const changeDraft = (patch: Partial<AccountConfigDraft>) => {
-    if (draft) {
-      setDraft({ ...draft, ...patch });
-      setDirty(true);
-    }
-  };
+  const openConfig = (acc: IcloudAccountState) => setConfigAccountId(acc.accountId);
 
-  const openConfig = (acc: IcloudAccountState) => {
-    if (configAccountId !== acc.accountId || !dirty || !draft) {
-      setConfigAccountId(acc.accountId);
-      setDraft(accountConfigToDraft(acc.config));
-      setDirty(false);
-      setSiteTouched(false);
-    }
-    setConfigOpen(true);
-  };
-
-  const closeConfig = () => {
-    if (mutating) return;
-    setConfigOpen(false);
-    setDirty(false);
-    setSiteTouched(false);
-    setConfigAccountId(null);
-    setDraft(null);
-  };
-
-  const openGlobalConfig = () => {
-    if (!globalDirty) {
-      setGlobalDraft(globalConfigToDraft(globalConfig));
-    }
-    setGlobalConfigOpen(true);
-  };
-
-  const closeGlobalConfig = () => {
-    if (mutating) return;
-    setGlobalConfigOpen(false);
-    setGlobalDirty(false);
-    setApplyAllConfirmOpen(false);
-  };
-
-  const changeGlobalDraft = (patch: Partial<GlobalConfigDraft>) => {
-    setGlobalDraft(current => ({ ...current, ...patch }));
-    setGlobalDirty(true);
-  };
-
-  const parsedGlobalBatch = parseOptionalIntInRange(globalDraft.batchSizeText, 1, 5);
-  const parsedGlobalInterval = parseOptionalIntInRange(globalDraft.intervalText, 1, 1440);
-  const parsedGlobalMaxEmails = parseOptionalIntInRange(
-    globalDraft.maxEmailCountText,
-    1,
-    MAX_ICLOUD_EMAIL_CAP
-  );
-  const globalValidationError =
-    globalDraft.mode === "batch" &&
-    (!parsedGlobalBatch.valid || parsedGlobalBatch.value == null)
-      ? "每轮申请数量需为 1 到 5 的整数"
-      : !parsedGlobalInterval.valid || parsedGlobalInterval.value == null
-      ? "申请间隔需为 1 到 1440 的整数（分钟）"
-      : !parsedGlobalMaxEmails.valid
-      ? `单账号邮箱上限需为 1 到 ${MAX_ICLOUD_EMAIL_CAP} 的整数，留空表示不限制`
-      : "";
-
-  const buildValidatedGlobalConfig = (): IcloudGlobalConfig | null => {
-    if (globalValidationError || parsedGlobalInterval.value == null) return null;
-    const batchSize =
-      globalDraft.mode === "batch"
-        ? parsedGlobalBatch.value ?? globalConfig.batchSize ?? 5
-        : parsedGlobalBatch.valid && parsedGlobalBatch.value != null
-        ? parsedGlobalBatch.value
-        : globalConfig.batchSize || 5;
-    return {
-      mode: globalDraft.mode,
-      batchSize,
-      intervalMinutes: parsedGlobalInterval.value,
-      maxEmailCount: parsedGlobalMaxEmails.value,
-    };
-  };
-
-  const saveGlobalConfig = async (applyToAllAccounts: boolean) => {
-    const validated = buildValidatedGlobalConfig();
-    if (!validated || mutating || disabled) return;
-    setMutating(true);
-    try {
-      await saveIcloudGlobalConfig(validated, { applyToAllAccounts });
-      setGlobalDirty(false);
-      setApplyAllConfirmOpen(false);
-      setGlobalConfigOpen(false);
-      notify.success(
-        applyToAllAccounts ? "全局配置已保存并应用到全部账号" : "全局申请配置已保存"
-      );
-    } catch (error) {
-      if (applyToAllAccounts) setApplyAllConfirmOpen(false);
-      notify.error("保存全局配置失败", error);
-    } finally {
-      setMutating(false);
-    }
-  };
+  const openGlobalConfig = () => setGlobalConfigOpen(true);
 
   const perform = async (accountId: string, action: keyof typeof ACTION) => {
     if (inFlightAccountsRef.current.has(accountId)) return;
-    if (action === "runNow" && dirty && configAccountId === accountId) {
-      notify.error("请先保存或取消申请设置，再立即执行一轮");
-      return;
-    }
     inFlightAccountsRef.current.add(accountId);
     setAccountActions(current => ({ ...current, [accountId]: action }));
     try {
@@ -691,196 +509,27 @@ export function IcloudPage() {
     }
   };
 
-  const parsedDraftBatch = draft
-    ? parseOptionalIntInRange(draft.batchSizeText, 1, 5)
-    : { value: null, valid: true };
-  const parsedDraftInterval = draft
-    ? parseOptionalIntInRange(draft.intervalText, 1, 1440)
-    : { value: null, valid: true };
-  const parsedDraftMaxEmails = draft
-    ? parseOptionalIntInRange(draft.maxEmailCountText, 0, MAX_ICLOUD_EMAIL_CAP)
-    : { value: null, valid: true };
-  const effectiveDraftMode: IcloudApplyMode = draft
-    ? draft.mode ??
-      (configAccount?.config.overrides
-        ? globalConfig.mode
-        : configAccount?.config.mode ?? "single")
-    : globalConfig.mode;
-  const effectiveDraftBatchSize = parsedDraftBatch.value ?? globalConfig.batchSize;
-  const effectiveDraftInterval = parsedDraftInterval.value ?? globalConfig.intervalMinutes;
-  const effectiveDraftMaxEmails =
-    parsedDraftMaxEmails.value === null
-      ? globalConfig.maxEmailCount
-      : parsedDraftMaxEmails.value === 0
-      ? null
-      : parsedDraftMaxEmails.value;
-  const draftHasAnyOverride = Boolean(
-    draft &&
-      (draft.mode !== null ||
-        draft.batchSizeText.trim() !== "" ||
-        draft.intervalText.trim() !== "" ||
-        draft.maxEmailCountText.trim() !== "")
-  );
-  const draftValidationError = !draft
-    ? ""
-    : effectiveDraftMode === "batch" && !parsedDraftBatch.valid
-    ? "每轮申请数量需为 1 到 5 的整数，或留空沿用全局"
-    : !parsedDraftInterval.valid
-    ? "申请间隔需为 1 到 1440 的整数（分钟），或留空沿用全局"
-    : !parsedDraftMaxEmails.valid
-    ? `单账号邮箱上限需为 0 到 ${MAX_ICLOUD_EMAIL_CAP} 的整数（0 表示单独不限制，留空沿用全局）`
-    : "";
-
-  const saveConfig = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (
-      !draft ||
-      !configAccount ||
-      mutating ||
-      disabled ||
-      invalidNewBinding ||
-      draftValidationError
-    ) {
-      return;
-    }
-    setMutating(true);
-    try {
-      const prevOverrides = configAccount.config.overrides;
-      const hadModeOverride = prevOverrides
-        ? prevOverrides.mode != null
-        : configAccount.config.mode != null;
-      const hadBatchOverride = prevOverrides
-        ? prevOverrides.batchSize != null
-        : configAccount.config.batchSize != null;
-      const hadIntervalOverride = prevOverrides
-        ? prevOverrides.intervalMinutes != null
-        : true;
-      const hadMaxOverride = prevOverrides
-        ? prevOverrides.maxEmailCount != null
-        : configAccount.config.maxEmailCount != null;
-
-      const payload: IcloudConfigSavePayload = {
-        enabled: draft.enabled,
-        label: draft.label,
-        note: draft.note,
-        networkMode: draft.networkMode,
-      };
-      if (draft.mode !== null) payload.mode = draft.mode;
-      else if (hadModeOverride) payload.mode = null;
-
-      if (parsedDraftBatch.valid) {
-        if (parsedDraftBatch.value !== null) payload.batchSize = parsedDraftBatch.value;
-        else if (hadBatchOverride) payload.batchSize = null;
-      }
-
-      if (parsedDraftInterval.value !== null) payload.intervalMinutes = parsedDraftInterval.value;
-      else if (hadIntervalOverride) payload.intervalMinutes = null;
-
-      if (parsedDraftMaxEmails.value !== null) payload.maxEmailCount = parsedDraftMaxEmails.value;
-      else if (hadMaxOverride) payload.maxEmailCount = null;
-
-      if (siteTouched && draft.site) payload.site = draft.site;
-      // 省略 proxyId 只保留原绑定，显式 null 才解绑。
-      if (proxyChanged) payload.proxyId = draft.proxyId;
-
-      await saveIcloudConfig(configAccount.accountId, payload);
-      setDirty(false);
-      setSiteTouched(false);
-      setConfigOpen(false);
-      setConfigAccountId(null);
-      setDraft(null);
-      notify.success("申请设置已保存");
-    } catch (error) {
-      notify.error("保存设置失败", error);
-    } finally {
-      setMutating(false);
-    }
-  };
-
   const stopAccount = async (accountId: string) => {
     try {
-      const value = await stopIcloudAccount(accountId);
-      if (configAccountId === accountId) {
-        const nextAcc = value?.accounts?.find(acc => acc.accountId === accountId);
-        if (nextAcc) setDraft(accountConfigToDraft(nextAcc.config));
-        setDirty(false);
-        setSiteTouched(false);
-      }
+      await stopIcloudAccount(accountId);
     } catch (error) {
       notify.error("停止自动申请失败", error);
     }
   };
 
-  const openAddAccount = () => {
-    setAddName("");
-    setAddSite("cn");
-    setAddProxyId(null);
-    setAddOpen(true);
-  };
-
-  const handleAddAccount = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const trimmed = addName.trim();
-    if (!trimmed || mutating || disabled || nodeUnavailable(addProxyId)) return;
-    setMutating(true);
-    try {
-      const created = await addIcloudAccount(
-        trimmed,
-        addSite === "cn" ? undefined : addSite,
-        addProxyId ?? undefined
-      );
-      setAddOpen(false);
-      if (created?.accountId) {
-        setActiveTab(created.accountId);
-      }
-      notify.success("已添加 iCloud 账号", created?.displayName ?? trimmed);
-    } catch (error) {
-      notify.error("添加 iCloud 账号失败", error);
-    } finally {
-      setMutating(false);
-    }
-  };
-
-  const handleRenameAccount = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!renameTarget || !renameAccount || mutating || disabled) return;
-    const trimmed = renameTarget.draftName.trim();
-    if (!trimmed || trimmed === renameAccount.displayName) return;
-    setMutating(true);
-    try {
-      await renameIcloudAccount(renameTarget.accountId, trimmed);
-      setRenameTarget(null);
-      notify.success("已重命名 iCloud 账号", trimmed);
-    } catch (error) {
-      notify.error("重命名 iCloud 账号失败", error);
-    } finally {
-      setMutating(false);
-    }
-  };
+  const openAddAccount = () => setAddOpen(true);
 
   const removeAccountBlocked =
     !removeAccount ||
     isAccountBusy(removeAccount) ||
     removeAccount.browserOpen ||
     isDeletingBackground;
+  const mutation = { disabled, mutating, setMutating };
 
-  const handleRemoveAccount = async () => {
-    if (!removeTarget || !removeAccount || removeAccountBlocked || mutating || disabled) return;
-    setMutating(true);
-    try {
-      const removedId = removeAccount.accountId;
-      const removedName = removeAccount.displayName;
-      await removeIcloudAccount(removedId, removeTarget.purgeProfile);
-      if (activeTab === removedId) setActiveTab("all");
-      if (accountFilter === removedId) setAccountFilter("all");
-      if (edit?.accountId === removedId) setEdit(null);
-      setRemoveTarget(null);
-      notify.success("已移除 iCloud 账号", removedName);
-    } catch (error) {
-      notify.error("移除 iCloud 账号失败", error);
-    } finally {
-      setMutating(false);
-    }
+  const handleAccountRemoved = (removedId: string) => {
+    if (activeTab === removedId) setActiveTab("all");
+    if (accountFilter === removedId) setAccountFilter("all");
+    if (edit?.accountId === removedId) setEdit(null);
   };
 
   const updateLocalItems = async (
@@ -1080,11 +729,6 @@ export function IcloudPage() {
   const selectedHasOverrides = selectedAccount
     ? hasAccountStrategyOverrides(selectedAccount.config)
     : false;
-  const customOverrideAccountCount = useMemo(
-    () => accounts.filter(acc => hasAccountStrategyOverrides(acc.config)).length,
-    [accounts]
-  );
-
   const selectedRunningHeadline = selectedActiveAction
     ? ACTION_RUNNING_TEXT[selectedActiveAction]
     : selectedAccount?.status === "running"
@@ -1821,12 +1465,7 @@ export function IcloudPage() {
                         variant="ghost"
                         className="h-7 px-2 text-xs"
                         disabled={disabled || mutating}
-                        onClick={() =>
-                          setRenameTarget({
-                            accountId: acc.accountId,
-                            draftName: acc.displayName,
-                          })
-                        }
+                        onClick={() => setRenameAccountId(acc.accountId)}
                       >
                         <Pencil className="size-3" />
                         重命名
@@ -1842,12 +1481,7 @@ export function IcloudPage() {
                             : "账号正在执行任务或浏览器仍打开，请先关闭浏览器并等待任务结束"
                         }
                         disabled={!canRemove}
-                        onClick={() =>
-                          setRemoveTarget({
-                            accountId: acc.accountId,
-                            purgeProfile: false,
-                          })
-                        }
+                        onClick={() => setRemoveAccountId(acc.accountId)}
                       >
                         <Trash2 className="size-3" />
                         移除
@@ -1929,12 +1563,7 @@ export function IcloudPage() {
                       variant="ghost"
                       className="h-7 px-2 text-xs"
                       disabled={disabled || mutating}
-                      onClick={() =>
-                        setRenameTarget({
-                          accountId: selectedAccount.accountId,
-                          draftName: selectedAccount.displayName,
-                        })
-                      }
+                      onClick={() => setRenameAccountId(selectedAccount.accountId)}
                     >
                       <Pencil className="size-3" />
                       重命名
@@ -1950,12 +1579,7 @@ export function IcloudPage() {
                           : "账号正在执行任务或浏览器仍打开，请先关闭浏览器并等待任务结束"
                       }
                       disabled={!selectedCanRemove}
-                      onClick={() =>
-                        setRemoveTarget({
-                          accountId: selectedAccount.accountId,
-                          purgeProfile: false,
-                        })
-                      }
+                      onClick={() => setRemoveAccountId(selectedAccount.accountId)}
                     >
                       <Trash2 className="size-3" />
                       移除账号
@@ -2046,8 +1670,7 @@ export function IcloudPage() {
                         selectedBusy ||
                         !selectedAccount.bound ||
                         !!selectedAccount.pendingEmail ||
-                        selectedAccountCapReached ||
-                        (configAccountId === selectedAccount.accountId && dirty)
+                        selectedAccountCapReached
                       }
                       onClick={() => void perform(selectedAccount.accountId, "create")}
                     >
@@ -2805,830 +2428,56 @@ export function IcloudPage() {
       />
 
       {/* 单账号申请策略设置弹窗（策略项留空沿用全局，可单独覆盖） */}
-      <Dialog
-        open={configOpen}
-        onOpenChange={open => {
-          if (!open) closeConfig();
-          else setConfigOpen(true);
-        }}
-      >
-        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto scroll-slim">
-          <DialogHeader>
-            <DialogTitle>申请设置</DialogTitle>
-            <DialogDescription>
-              {configAccount ? `账号：${configAccount.displayName} · ` : ""}
-              配置账号出口节点、申请策略、单账号邮箱上限与固定标签；策略项留空或选择“沿用全局”将自动跟随全局配置。
-            </DialogDescription>
-          </DialogHeader>
-          {draft && configAccount && (
-            <form noValidate onSubmit={event => void saveConfig(event)} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-subtle bg-sunken/70 px-3 py-2 text-xs">
-                <span className="text-secondary tabular">
-                  当前全局：{globalStrategySummary(globalConfig)}
-                </span>
-                {draftHasAnyOverride && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-2xs text-accent"
-                    disabled={disabled || isAccountBusy(configAccount) || loadError || mutating}
-                    onClick={() =>
-                      changeDraft({
-                        mode: null,
-                        batchSizeText: "",
-                        intervalText: "",
-                        maxEmailCountText: "",
-                      })
-                    }
-                  >
-                    <RotateCcw className="size-3" />
-                    全部恢复沿用全局
-                  </Button>
-                )}
-              </div>
-
-              <fieldset
-                disabled={disabled || isAccountBusy(configAccount) || loadError || mutating}
-                className="grid gap-3.5 sm:grid-cols-2"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="icloud-mode">申请模式</Label>
-                    {draft.mode === null ? (
-                      <span className="text-2xs text-muted">沿用全局</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="text-2xs text-accent hover:underline cursor-pointer"
-                        onClick={() => changeDraft({ mode: null })}
-                      >
-                        恢复沿用全局
-                      </button>
-                    )}
-                  </div>
-                  <select
-                    id="icloud-mode"
-                    className={`${controlSelectClass} w-full`}
-                    value={draft.mode ?? "__global__"}
-                    onChange={event => {
-                      const raw = event.target.value;
-                      const nextMode: IcloudApplyMode | null =
-                        raw === "__global__" ? null : (raw as IcloudApplyMode);
-                      const nextEffectiveMode: IcloudApplyMode =
-                        nextMode ??
-                        (configAccount.config.overrides
-                          ? globalConfig.mode
-                          : configAccount.config.mode ?? "single");
-                      const nextPatch: Partial<AccountConfigDraft> = { mode: nextMode };
-                      if (
-                        nextMode === "batch" &&
-                        draft.batchSizeText.trim() === "" &&
-                        !configAccount.config.overrides
-                      ) {
-                        nextPatch.batchSizeText = String(configAccount.config.batchSize ?? 5);
-                      } else if (nextEffectiveMode !== "batch" && !parsedDraftBatch.valid) {
-                        const prevBatch = configAccount.config.overrides?.batchSize;
-                        nextPatch.batchSizeText = prevBatch != null ? String(prevBatch) : "";
-                      }
-                      if (
-                        effectiveDraftMode === "single" &&
-                        nextMode !== null &&
-                        nextMode !== "single" &&
-                        draft.intervalText.trim() === "15"
-                      ) {
-                        nextPatch.intervalText = "60";
-                      }
-                      changeDraft(nextPatch);
-                    }}
-                  >
-                    <option value="__global__">
-                      沿用全局（{MODE_LABEL[globalConfig.mode]}）
-                    </option>
-                    <option value="single">每次 1 个</option>
-                    <option value="batch">每轮固定数量</option>
-                    <option value="until_limit">申请到 iCloud 提示上限</option>
-                  </select>
-                </div>
-
-                {effectiveDraftMode === "batch" && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label htmlFor="icloud-batch-size">每轮申请数量</Label>
-                      {draft.batchSizeText.trim() === "" ? (
-                        <span className="text-2xs text-muted">沿用全局</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="text-2xs text-accent hover:underline cursor-pointer"
-                          onClick={() => changeDraft({ batchSizeText: "" })}
-                        >
-                          恢复沿用全局
-                        </button>
-                      )}
-                    </div>
-                    <Input
-                      id="icloud-batch-size"
-                      type="number"
-                      min={1}
-                      max={5}
-                      placeholder={`沿用全局（当前：${globalConfig.batchSize} 个）`}
-                      value={draft.batchSizeText}
-                      onChange={event => changeDraft({ batchSizeText: event.target.value })}
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="icloud-interval">
-                      {effectiveDraftMode === "single"
-                        ? "单个申请间隔（分钟）"
-                        : effectiveDraftMode === "batch"
-                        ? "轮次间隔（分钟）"
-                        : "限额后等待（分钟）"}
-                    </Label>
-                    {draft.intervalText.trim() === "" ? (
-                      <span className="text-2xs text-muted">沿用全局</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="text-2xs text-accent hover:underline cursor-pointer"
-                        onClick={() => changeDraft({ intervalText: "" })}
-                      >
-                        恢复沿用全局
-                      </button>
-                    )}
-                  </div>
-                  <Input
-                    id="icloud-interval"
-                    type="number"
-                    min={1}
-                    max={1440}
-                    placeholder={`沿用全局（当前：${globalConfig.intervalMinutes} 分钟）`}
-                    value={draft.intervalText}
-                    onChange={event => changeDraft({ intervalText: event.target.value })}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="icloud-max-emails">单账号邮箱上限</Label>
-                    {draft.maxEmailCountText.trim() === "" ? (
-                      <div className="flex items-center gap-2">
-                        <span className="text-2xs text-muted">沿用全局</span>
-                        {globalConfig.maxEmailCount != null && (
-                          <button
-                            type="button"
-                            className="text-2xs text-accent hover:underline cursor-pointer"
-                            onClick={() => changeDraft({ maxEmailCountText: "0" })}
-                          >
-                            设为不限制
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="text-2xs text-accent hover:underline cursor-pointer"
-                        onClick={() => changeDraft({ maxEmailCountText: "" })}
-                      >
-                        恢复沿用全局
-                      </button>
-                    )}
-                  </div>
-                  <Input
-                    id="icloud-max-emails"
-                    type="number"
-                    min={0}
-                    max={MAX_ICLOUD_EMAIL_CAP}
-                    placeholder={
-                      globalConfig.maxEmailCount != null
-                        ? `沿用全局（当前：${globalConfig.maxEmailCount} 个）`
-                        : "沿用全局（当前：不限制）"
-                    }
-                    value={draft.maxEmailCountText}
-                    onChange={event => changeDraft({ maxEmailCountText: event.target.value })}
-                  />
-                  <p className="text-2xs text-muted">
-                    {draft.maxEmailCountText.trim() === ""
-                      ? `留空沿用全局（当前：${
-                          globalConfig.maxEmailCount != null
-                            ? `${globalConfig.maxEmailCount} 个`
-                            : "不限制"
-                        }）；填正整数单独设置上限${
-                          globalConfig.maxEmailCount != null ? "，填 0 可单独设为不限制" : ""
-                        }。`
-                      : draft.maxEmailCountText.trim() === "0"
-                      ? "已单独设为不限制（不沿用全局上限）；清空可恢复沿用全局。"
-                      : `当前云端已有 ${countCloudEmails(configAccount.emails)} 个邮箱；达到设定数量后自动暂停申请。`}
-                  </p>
-                </div>
-
-                <IcloudProxySelect
-                  id="icloud-network"
-                  proxyId={draft.proxyId}
-                  networkMode={draft.networkMode}
-                  disabled={
-                    disabled ||
-                    isAccountBusy(configAccount) ||
-                    loadError ||
-                    mutating ||
-                    configAccount.browserOpen
-                  }
-                  onChange={(proxyId, networkMode) => changeDraft({ proxyId, networkMode })}
-                />
-                <div className="space-y-1.5">
-                  <Label htmlFor="icloud-site">访问站点</Label>
-                  <select
-                    id="icloud-site"
-                    className={`${controlSelectClass} w-full`}
-                    value={resolveSite(draft.site)}
-                    disabled={configAccount.browserOpen}
-                    title={
-                      configAccount.browserOpen
-                        ? "请先关闭 iCloud 浏览器，再修改访问站点"
-                        : undefined
-                    }
-                    onChange={event => {
-                      setSiteTouched(true);
-                      changeDraft({
-                        site: event.target.value as IcloudSite,
-                      });
-                    }}
-                  >
-                    <option value="cn">中国大陆（icloud.com.cn/icloudplus，默认）</option>
-                    <option value="global">国际版（icloud.com/icloudplus）</option>
-                  </select>
-                </div>
-                {configAccount.browserOpen && (
-                  <p className="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn sm:col-span-2">
-                    专用浏览器当前已打开，如需修改「出口节点」或「访问站点」，请先关闭浏览器。
-                  </p>
-                )}
-                <div className="space-y-1.5">
-                  <Label htmlFor="icloud-label">固定标签 *</Label>
-                  <Input
-                    id="icloud-label"
-                    required
-                    maxLength={100}
-                    value={draft.label}
-                    onChange={event => changeDraft({ label: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="icloud-note">固定 iCloud 备注</Label>
-                  <Input
-                    id="icloud-note"
-                    maxLength={1000}
-                    value={draft.note}
-                    onChange={event => changeDraft({ note: event.target.value })}
-                    placeholder="可选，写入新邮箱的云端备注"
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3 rounded-control border border-subtle bg-sunken px-3.5 py-2.5 sm:col-span-2">
-                  <Label htmlFor="icloud-enabled" className="cursor-pointer">
-                    自动申请 · 持续申请
-                  </Label>
-                  <Switch
-                    id="icloud-enabled"
-                    checked={draft.enabled}
-                    onCheckedChange={enabled => changeDraft({ enabled })}
-                  />
-                </div>
-              </fieldset>
-              {draftValidationError && (
-                <p role="alert" className="text-xs text-danger">
-                  {draftValidationError}
-                </p>
-              )}
-              <p className="rounded-control bg-sunken px-3.5 py-2.5 text-xs leading-5 text-muted">
-                当前生效策略：
-                {effectiveDraftMode === "single"
-                  ? `每隔 ${effectiveDraftInterval} 分钟申请 1 个。`
-                  : effectiveDraftMode === "batch"
-                  ? `每轮连续申请 ${effectiveDraftBatchSize} 个，完成后等待 ${effectiveDraftInterval} 分钟开始下一轮。`
-                  : `连续逐个申请，直到 iCloud 返回限额；达到限额即结束本轮并自动同步，持续申请保持开启，冷却后继续。至少等待 ${effectiveDraftInterval} 分钟，冷却要求更久时按冷却时间等待。`}
-                {effectiveDraftMaxEmails != null
-                  ? `单账号邮箱上限 ${effectiveDraftMaxEmails} 个（按云端活跃+已停用总数计，临近上限时自动截断本轮数量，达上限后暂停排期，删号回落后自动恢复）。`
-                  : "单账号邮箱上限不限制。"}
-                {effectiveDraftMode !== "until_limit" &&
-                  "定时申请滚动一小时最多尝试 5 次，服务端限制优先。"}
-              </p>
-              <DialogFooter>
-                <Button type="button" variant="ghost" disabled={mutating} onClick={closeConfig}>
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    disabled ||
-                    isAccountBusy(configAccount) ||
-                    loadError ||
-                    mutating ||
-                    !dirty ||
-                    invalidNewBinding ||
-                    Boolean(draftValidationError) ||
-                    !draft.label.trim()
-                  }
-                >
-                  保存设置
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      <IcloudConfigDialog
+        account={configAccount}
+        globalConfig={globalConfig}
+        accountBusy={configAccount ? isAccountBusy(configAccount) : false}
+        loadError={loadError}
+        onClose={() => setConfigAccountId(null)}
+        {...mutation}
+      />
 
       {/* 全局申请配置弹窗 */}
-      <Dialog
+      <IcloudGlobalConfigDialog
         open={globalConfigOpen}
-        onOpenChange={open => {
-          if (!open) closeGlobalConfig();
-          else openGlobalConfig();
-        }}
-      >
-        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto scroll-slim">
-          <DialogHeader>
-            <DialogTitle>全局申请配置</DialogTitle>
-            <DialogDescription>
-              统一配置默认申请模式、每轮申请数量、间隔与单账号邮箱上限。新增账号默认沿用此配置，各账号也可在「申请设置」中单独覆盖。
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            noValidate
-            onSubmit={event => {
-              event.preventDefault();
-              void saveGlobalConfig(false);
-            }}
-            className="space-y-4"
-          >
-            <fieldset disabled={disabled || loadError || mutating} className="grid gap-3.5 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="icloud-global-mode">默认申请模式</Label>
-                <select
-                  id="icloud-global-mode"
-                  className={`${controlSelectClass} w-full`}
-                  value={globalDraft.mode}
-                  onChange={event => {
-                    const nextMode = event.target.value as IcloudApplyMode;
-                    changeGlobalDraft({
-                      mode: nextMode,
-                      ...(nextMode === "batch" && !globalDraft.batchSizeText.trim()
-                        ? { batchSizeText: String(globalConfig.batchSize || 5) }
-                        : nextMode !== "batch" &&
-                          (!parsedGlobalBatch.valid || parsedGlobalBatch.value == null)
-                        ? { batchSizeText: String(globalConfig.batchSize || 5) }
-                        : {}),
-                      ...(globalDraft.mode === "single" &&
-                      nextMode !== "single" &&
-                      globalDraft.intervalText.trim() === "15"
-                        ? { intervalText: "60" }
-                        : {}),
-                    });
-                  }}
-                >
-                  <option value="single">每次 1 个</option>
-                  <option value="batch">每轮固定数量</option>
-                  <option value="until_limit">申请到 iCloud 提示上限</option>
-                </select>
-              </div>
+        globalConfig={globalConfig}
+        accounts={accounts}
+        loadError={loadError}
+        onClose={() => setGlobalConfigOpen(false)}
+        {...mutation}
+      />
 
-              {globalDraft.mode === "batch" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="icloud-global-batch-size">默认每轮申请数量</Label>
-                  <Input
-                    id="icloud-global-batch-size"
-                    type="number"
-                    min={1}
-                    max={5}
-                    required
-                    value={globalDraft.batchSizeText}
-                    onChange={event => changeGlobalDraft({ batchSizeText: event.target.value })}
-                  />
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <Label htmlFor="icloud-global-interval">
-                  {globalDraft.mode === "single"
-                    ? "默认单个申请间隔（分钟）"
-                    : globalDraft.mode === "batch"
-                    ? "默认轮次间隔（分钟）"
-                    : "默认限额后等待（分钟）"}
-                </Label>
-                <Input
-                  id="icloud-global-interval"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  required
-                  value={globalDraft.intervalText}
-                  onChange={event => changeGlobalDraft({ intervalText: event.target.value })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="icloud-global-max-emails">默认单账号邮箱上限</Label>
-                <Input
-                  id="icloud-global-max-emails"
-                  type="number"
-                  min={1}
-                  max={MAX_ICLOUD_EMAIL_CAP}
-                  placeholder="留空表示不限制（例如 750）"
-                  value={globalDraft.maxEmailCountText}
-                  onChange={event => changeGlobalDraft({ maxEmailCountText: event.target.value })}
-                />
-                <p className="text-2xs text-muted">
-                  按每个账号云端现存邮箱（活跃 + 已停用）计算；到达上限即停止本轮并暂停自动排期，删除邮箱回落后自动恢复。
-                </p>
-              </div>
-            </fieldset>
-
-            {globalValidationError && (
-              <p role="alert" className="text-xs text-danger">
-                {globalValidationError}
-              </p>
-            )}
-
-            <div className="rounded-control border border-subtle bg-sunken px-3.5 py-2.5 text-xs leading-5 text-secondary">
-              {accounts.length > 0 ? (
-                <>
-                  <p>
-                    当前共{" "}
-                    <strong className="font-medium text-primary tabular">{accounts.length}</strong>{" "}
-                    个账号：
-                    <span className="tabular">
-                      {accounts.length - customOverrideAccountCount} 个完全沿用全局
-                    </span>
-                    ，
-                    <span className="tabular">{customOverrideAccountCount} 个存在单独策略设置</span>
-                    。
-                  </p>
-                  <p className="mt-1 text-2xs text-muted">
-                    “保存全局配置”仅影响未单独设置的字段；如需让所有已有账号统一切换为沿用全局，请点击左下角“保存并应用到全部账号”。
-                  </p>
-                </>
-              ) : (
-                <p>尚未添加账号；保存后，后续新增的账号将默认沿用此全局配置。</p>
-              )}
-            </div>
-
-            <DialogFooter className="flex-wrap gap-2 sm:justify-between">
-              {accounts.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={disabled || loadError || mutating || Boolean(globalValidationError)}
-                  onClick={() => setApplyAllConfirmOpen(true)}
-                >
-                  <RotateCcw className="size-3.5" />
-                  保存并应用到全部账号
-                </Button>
-              ) : (
-                <span />
-              )}
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={mutating}
-                  onClick={closeGlobalConfig}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    disabled ||
-                    loadError ||
-                    mutating ||
-                    !globalDirty ||
-                    Boolean(globalValidationError)
-                  }
-                >
-                  保存全局配置
-                </Button>
-              </div>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* 一键将全部账号重置为沿用全局的二次确认弹窗 */}
-      <AlertDialog
-        open={applyAllConfirmOpen}
-        onOpenChange={open => {
-          if (!mutating) setApplyAllConfirmOpen(open);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>保存并应用到全部账号</AlertDialogTitle>
-            <AlertDialogDescription>
-              确认保存当前全局配置，并将全部 {accounts.length}{" "}
-              个账号的申请模式、每轮申请数量、间隔和单账号邮箱上限重置为「沿用全局」？各账号的持续申请开关、固定标签、备注、出口节点与访问站点将保持不变。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={mutating}>取消</AlertDialogCancel>
-            <Button
-              disabled={disabled || mutating || Boolean(globalValidationError)}
-              onClick={() => void saveGlobalConfig(true)}
-            >
-              {mutating && <Loader2 className="size-3.5 animate-spin" />}
-              确认应用到全部账号
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* 添加账号弹窗 */}
-      <Dialog
+      <IcloudAddAccountDialog
         open={addOpen}
-        onOpenChange={open => {
-          if (!open && !mutating) {
-            setAddOpen(false);
-          } else if (open) {
-            openAddAccount();
-          }
-        }}
-      >
-        <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto scroll-slim">
-          <DialogHeader>
-            <DialogTitle>添加 iCloud 账号</DialogTitle>
-            <DialogDescription>
-              系统将自动为该账号分配独立的 Chrome Profile 与自动申请策略，互不干扰。
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={event => void handleAddAccount(event)} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="icloud-add-account-name">账号名称 *</Label>
-              <Input
-                id="icloud-add-account-name"
-                required
-                maxLength={100}
-                disabled={mutating || disabled}
-                placeholder="例如：主号 / 美区备用 Apple ID"
-                value={addName}
-                onChange={event => setAddName(event.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="icloud-add-account-site">访问站点</Label>
-              <select
-                id="icloud-add-account-site"
-                className={`${controlSelectClass} w-full`}
-                disabled={mutating || disabled}
-                value={addSite}
-                onChange={event => setAddSite(event.target.value as IcloudSite)}
-              >
-                <option value="cn">中国大陆（icloud.com.cn/icloudplus，默认）</option>
-                <option value="global">国际版（icloud.com/icloudplus）</option>
-              </select>
-              <p className="text-2xs text-muted">
-                默认访问中国大陆站点 icloud.com.cn；非国区账号可选择 icloud.com，登录/同步时若域名重定向也会自动校准。
-              </p>
-            </div>
-            <IcloudProxySelect
-              id="icloud-add-account-proxy"
-              proxyId={addProxyId}
-              disabled={mutating || disabled}
-              onChange={setAddProxyId}
-            />
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={mutating}
-                onClick={() => setAddOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="submit"
-                disabled={mutating || disabled || !addName.trim() || nodeUnavailable(addProxyId)}
-              >
-                {mutating && <Loader2 className="size-3.5 animate-spin" />}
-                确认添加
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* 重命名账号弹窗 */}
-      <Dialog
-        open={renameTarget !== null && renameAccount !== null}
-        onOpenChange={open => {
-          if (!open && !mutating) setRenameTarget(null);
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>重命名 iCloud 账号</DialogTitle>
-            <DialogDescription>
-              修改账号「{renameAccount?.displayName}」的显示名称，不影响其浏览器登录态与已同步邮箱。
-            </DialogDescription>
-          </DialogHeader>
-          {renameTarget && renameAccount && (
-            <form onSubmit={event => void handleRenameAccount(event)} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="icloud-rename-account-name">新账号名称 *</Label>
-                <Input
-                  id="icloud-rename-account-name"
-                  required
-                  maxLength={100}
-                  disabled={mutating || disabled}
-                  value={renameTarget.draftName}
-                  onChange={event =>
-                    setRenameTarget({ ...renameTarget, draftName: event.target.value })
-                  }
-                />
-              </div>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={mutating}
-                  onClick={() => setRenameTarget(null)}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={
-                    mutating ||
-                    disabled ||
-                    !renameTarget.draftName.trim() ||
-                    renameTarget.draftName.trim() === renameAccount.displayName
-                  }
-                >
-                  {mutating && <Loader2 className="size-3.5 animate-spin" />}
-                  保存名称
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* 移除账号确认弹窗 */}
-      <AlertDialog
-        open={removeTarget !== null && removeAccount !== null}
-        onOpenChange={open => {
-          if (!open && !mutating) setRemoveTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>移除 iCloud 账号</AlertDialogTitle>
-            <AlertDialogDescription>
-              确认移除账号「{removeAccount?.displayName}」？将删除该账号在本软件中的本地缓存（含{" "}
-              {removeAccount?.emails.length ?? 0} 条邮箱记录与策略配置），不会删除 iCloud
-              云端已存在的隐藏邮件地址。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {removeTarget && removeAccount && (
-            <>
-              {removeAccountBlocked && (
-                <div
-                  role="alert"
-                  className="rounded-control border border-warn bg-warn-soft px-3 py-2 text-xs text-warn"
-                >
-                  该账号当前正在执行任务或浏览器处于打开状态，请等待任务结束并关闭浏览器后再移除。
-                </div>
-              )}
-              <label className="flex items-start gap-2.5 rounded-control border border-subtle bg-sunken px-3 py-2.5 text-xs text-secondary cursor-pointer">
-                <Checkbox
-                  id="icloud-remove-purge-profile"
-                  checked={removeTarget.purgeProfile}
-                  disabled={mutating || removeAccountBlocked}
-                  onCheckedChange={checked =>
-                    setRemoveTarget({ ...removeTarget, purgeProfile: checked === true })
-                  }
-                />
-                <span className="space-y-0.5 leading-5">
-                  <span className="block font-medium text-primary">
-                    同时清理磁盘 Chrome Profile 目录（{removeAccount.profileRel}）
-                  </span>
-                  <span className="block text-muted">
-                    勾选后将删除浏览器登录态与本地缓存，后续如需使用需重新登录 Apple ID。
-                  </span>
-                </span>
-              </label>
-            </>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={mutating}>取消</AlertDialogCancel>
-            <Button
-              variant="danger"
-              disabled={mutating || disabled || removeAccountBlocked}
-              onClick={() => void handleRemoveAccount()}
-            >
-              {mutating && <Loader2 className="size-3.5 animate-spin" />}
-              确认移除
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* 编辑本地备注弹窗 */}
-      <Dialog
-        open={edit !== null}
-        onOpenChange={open => {
-          if (!open && !mutating) setEdit(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>编辑本地备注</DialogTitle>
-            <DialogDescription>
-              {edit?.email}
-              {edit
-                ? ` · ${accountById.get(edit.accountId)?.displayName ?? edit.accountDisplayName}`
-                : ""}{" "}
-              · 仅保存在本软件中
-            </DialogDescription>
-          </DialogHeader>
-          <Textarea
-            aria-label="本地备注"
-            value={edit?.note ?? ""}
-            maxLength={2000}
-            disabled={mutating}
-            onChange={event => {
-              if (edit) setEdit({ ...edit, note: event.target.value });
-            }}
-          />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={mutating}
-              onClick={() => setEdit(null)}
-            >
-              取消
-            </Button>
-            <Button
-              disabled={mutating || disabled}
-              onClick={async () => {
-                if (!edit || mutating || disabled) return;
-                setMutating(true);
-                try {
-                  await updateLocalItems([{ accountId: edit.accountId, id: edit.id }], {
-                    localNote: edit.note,
-                  });
-                  setEdit(null);
-                } catch (error) {
-                  notify.error("保存本地备注失败", error);
-                } finally {
-                  setMutating(false);
-                }
-              }}
-            >
-              保存本地备注
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* 待核对地址确认弹窗 */}
-      <AlertDialog
-        open={acknowledgeAccount !== null}
-        onOpenChange={open => {
-          if (!open && !mutating) setAcknowledgeAccountId(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>确认已核对创建结果</AlertDialogTitle>
-            <AlertDialogDescription>
-              {acknowledgeAccount ? `账号「${acknowledgeAccount.displayName}」：` : ""}
-              请先在 iCloud 中查找待核对地址，或直接点击“同步列表核对”。继续会清除本地待核对标记，允许下一次申请；若此前已开启自动申请，将在设定间隔后恢复调度。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={mutating}>返回</AlertDialogCancel>
-            <Button
-              disabled={mutating || disabled}
-              onClick={async () => {
-                if (!acknowledgeAccount || mutating || disabled) return;
-                setMutating(true);
-                try {
-                  await acknowledgeIcloudAccount(acknowledgeAccount.accountId);
-                  setAcknowledgeAccountId(null);
-                } catch (error) {
-                  notify.error("确认失败", error);
-                } finally {
-                  setMutating(false);
-                }
-              }}
-            >
-              已核对，允许继续
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onClose={() => setAddOpen(false)}
+        onAdded={setActiveTab}
+        {...mutation}
+      />
+      <IcloudRenameAccountDialog
+        account={renameAccount}
+        onClose={() => setRenameAccountId(null)}
+        {...mutation}
+      />
+      <IcloudRemoveAccountDialog
+        account={removeAccount}
+        blocked={removeAccountBlocked}
+        onClose={() => setRemoveAccountId(null)}
+        onRemoved={handleAccountRemoved}
+        {...mutation}
+      />
+      <IcloudNoteDialog
+        target={edit}
+        onClose={() => setEdit(null)}
+        onSave={(target, note) =>
+          updateLocalItems([{ accountId: target.accountId, id: target.id }], { localNote: note })
+        }
+        {...mutation}
+      />
+      <IcloudAcknowledgeDialog
+        account={acknowledgeAccount}
+        onClose={() => setAcknowledgeAccountId(null)}
+        {...mutation}
+      />
     </Page>
   );
 }
