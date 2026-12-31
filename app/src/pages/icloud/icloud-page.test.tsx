@@ -5,12 +5,8 @@ import { tauri, makeBootstrap, makeOperation } from "@/test/harness";
 import { __resetKeeperStoreForTests, useKeeperStore } from "@/store/keeperStore";
 import type { IcloudAccountState, IcloudDeletePlan, IcloudOverviewState } from "@/ipc/types";
 import { notify } from "@/lib/notify";
-import {
-  IcloudPage,
-  buildLocalDeletePlan,
-  emailRowKey,
-  parseDeleteInput,
-} from "./icloud-page";
+import { IcloudPage } from "./icloud-page";
+import { buildLocalDeletePlan, emailRowKey, parseDeleteInput } from "./icloud-shared";
 
 const initial: IcloudAccountState = {
   accountId: "icloud_primary",
