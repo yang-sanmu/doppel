@@ -160,9 +160,10 @@ export function IcloudEmailTable({
   const selectedRows = filtered.filter(row => selected.has(row.rowKey));
 
   // 当数据缩减或条目因状态变更离开当前筛选集时，钳制页码并清理不可见选中键，避免幽灵选区与跳页
+  // 用函数式更新：筛选变化时上面的 setPage(0) 已在同一批次排队，这里不能用旧页码覆盖它
   useEffect(() => {
     if (page > pageCount - 1) {
-      setPage(Math.max(0, pageCount - 1));
+      setPage(current => Math.min(current, pageCount - 1));
     }
   }, [page, pageCount]);
 

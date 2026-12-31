@@ -293,6 +293,28 @@ it("copies selected emails across pages, one per line, without marking ordinary 
   write.mockRestore();
 }, 15_000);
 
+it("changing a filter from a later page returns to the first page", async () => {
+  useKeeperStore.setState({
+    icloud: wrap({
+      ...initial,
+      emails: Array.from({ length: 120 }, (_, index) => ({
+        ...initial.emails[0]!,
+        id: `id${index}`,
+        email: `mail${index}@example.com`,
+        usage: index < 60 ? ("unused" as const) : ("unknown" as const),
+      })),
+    }),
+  });
+  const user = userEvent.setup();
+  render(<IcloudPage />);
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(screen.getByText("3 / 3")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^未使用/ }));
+  expect(screen.getByText("1 / 2")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "选择 mail0@example.com" })).toBeInTheDocument();
+}, 15_000);
+
 it("clipboard failure cannot mark emails used", async () => {
   const user = userEvent.setup();
   const write = vi
