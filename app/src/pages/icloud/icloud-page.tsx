@@ -86,7 +86,7 @@ export function IcloudPage() {
     [accounts]
   );
 
-  // 视图与筛选状态
+  // 视图状态（筛选、选区与分页在 IcloudEmailTable 内部）
   const [activeTab, setActiveTab] = useState<string>("all");
 
   // 账号级操作与全局状态

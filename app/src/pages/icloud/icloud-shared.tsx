@@ -391,7 +391,7 @@ export function accountTabTag(
   return null;
 }
 
-export interface IcloudActiveDeleteAccount {
+interface IcloudActiveDeleteAccount {
   accountId: string;
   displayName: string;
   stage: string;
@@ -404,7 +404,7 @@ export interface IcloudActiveDeleteAccount {
   retryAt: string | null;
 }
 
-export interface IcloudDeleteProgress {
+interface IcloudDeleteProgress {
   total: number;
   processed: number;
   count: number;

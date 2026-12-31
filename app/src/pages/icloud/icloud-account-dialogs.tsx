@@ -28,6 +28,7 @@ import { notify } from "@/lib/notify";
 import {
   IcloudProxySelect,
   controlSelectClass,
+  emailRowKey,
   isNodeUnavailable,
   type MutationProps,
 } from "./icloud-shared";
@@ -401,7 +402,7 @@ export function IcloudNoteDialog({
         </DialogHeader>
         {target && (
           <NoteForm
-            key={`${target.accountId}\u0000${target.id}`}
+            key={emailRowKey(target.accountId, target.id)}
             target={target}
             onClose={onClose}
             onSave={onSave}
