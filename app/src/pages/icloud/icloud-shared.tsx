@@ -52,6 +52,32 @@ export interface MutationProps {
   setMutating: (value: boolean) => void;
 }
 
+/** 页面根据进行中的操作与后台删除进度推算出的账号运行状态。 */
+export interface AccountRuntime {
+  action: keyof typeof ACTION | null;
+  busy: boolean;
+  running: boolean;
+  effectiveStatus: IcloudAccountState["status"];
+  deletingNow: boolean;
+}
+
+/** 账号卡片与单账号详情共用的输入。 */
+export interface AccountPanelProps {
+  account: IcloudAccountState;
+  runtime: AccountRuntime;
+  networkLabel: string;
+  disabled: boolean;
+  mutating: boolean;
+  connected: boolean;
+  isDeletingBackground: boolean;
+  onPerform: (action: keyof typeof ACTION) => void;
+  onStop: () => void;
+  onConfig: () => void;
+  onRename: () => void;
+  onRemove: () => void;
+  onAcknowledge: () => void;
+}
+
 export function isNodeUnavailable(proxies: ProxyState, id?: string | null): boolean {
   return id != null && !proxies.nodes.some(node => node.id === id && node.enabled && !node.missing);
 }

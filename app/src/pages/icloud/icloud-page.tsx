@@ -1,30 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  CheckCircle2,
   Clock,
-  Copy,
-  ExternalLink,
-  Filter,
   Layers,
   Loader2,
-  Pencil,
-  Play,
   Plus,
   RefreshCw,
-  Search,
   Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
   Square,
-  Tag,
-  Trash2,
   X,
 } from "lucide-react";
 import { Page, PageHeader, PageBody } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -39,38 +26,22 @@ import { notify } from "@/lib/notify";
 import { proxyNodeLabels } from "@/lib/proxy-node-labels";
 import { cn } from "@/lib/utils";
 import {
-  USAGE,
-  REMOTE,
-  STATUS,
   DEFAULT_GLOBAL_CONFIG,
   NETWORK,
   MISSING_NODE,
-  SITE_DOMAIN,
-  resolveSite,
   ACTION,
-  ACTION_RUNNING_TEXT,
   HISTORY_ACTION_LABELS,
-  filterSelectClass,
   time,
-  searchText,
-  IcloudEmailRow,
   emailRowKey,
-  selectedEmailText,
   buildLocalDeletePlan,
-  countCloudEmails,
-  countUsage,
-  isAccountCapReached,
-  hasAccountStrategyOverrides,
-  strategySummary,
   globalStrategySummary,
   statusIndicator,
-  isAccountNeedsLogin,
-  scheduleSummaryText,
   accountTabTag,
   parseDeleteProgress,
-  parseBatchProgress,
   CombinedHistoryEntry,
   EMPTY_ACCOUNTS,
+  type AccountPanelProps,
+  type AccountRuntime,
 } from "./icloud-shared";
 import { IcloudDeleteDialog } from "./icloud-delete-dialog";
 import { IcloudConfigDialog } from "./icloud-config-dialog";
@@ -81,7 +52,11 @@ import {
   IcloudNoteDialog,
   IcloudRemoveAccountDialog,
   IcloudRenameAccountDialog,
+  type IcloudNoteTarget,
 } from "./icloud-account-dialogs";
+import { IcloudAccountCard } from "./icloud-account-card";
+import { IcloudAccountDetail } from "./icloud-account-detail";
+import { IcloudEmailTable, type IcloudEmailTableHandle } from "./icloud-email-table";
 
 export function IcloudPage() {
   const overview = useKeeperStore(s => s.icloud);
@@ -113,16 +88,11 @@ export function IcloudPage() {
 
   // 视图与筛选状态
   const [activeTab, setActiveTab] = useState<string>("all");
-  const [accountFilter, setAccountFilter] = useState<string>("all");
-  const [query, setQuery] = useState("");
-  const [usage, setUsage] = useState("all");
-  const [remote, setRemote] = useState("all");
-  const [selected, setSelected] = useState(new Set<string>());
-  const [page, setPage] = useState(0);
 
   // 账号级操作与全局状态
   const [accountActions, setAccountActions] = useState<Record<string, keyof typeof ACTION>>({});
   const inFlightAccountsRef = useRef(new Set<string>());
+  const tableRef = useRef<IcloudEmailTableHandle>(null);
   const [mutating, setMutating] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
@@ -132,13 +102,7 @@ export function IcloudPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [renameAccountId, setRenameAccountId] = useState<string | null>(null);
   const [removeAccountId, setRemoveAccountId] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{
-    accountId: string;
-    accountDisplayName: string;
-    id: string;
-    email: string;
-    note: string;
-  } | null>(null);
+  const [edit, setEdit] = useState<IcloudNoteTarget | null>(null);
   const [acknowledgeAccountId, setAcknowledgeAccountId] = useState<string | null>(null);
 
   // 跨账号批量删除弹窗状态（正文与预分组隔离在 IcloudDeleteDialog 内部，避免击键重渲染整页）
@@ -166,12 +130,6 @@ export function IcloudPage() {
       setActiveTab("all");
     }
   }, [activeTab, overview, accountById]);
-
-  useEffect(() => {
-    if (accountFilter !== "all" && overview && !accountById.has(accountFilter)) {
-      setAccountFilter("all");
-    }
-  }, [accountFilter, overview, accountById]);
 
   useEffect(() => {
     if (configAccountId && overview && !accountById.has(configAccountId)) {
@@ -207,11 +165,6 @@ export function IcloudPage() {
     overview,
     accountById,
   ]);
-
-  useEffect(() => {
-    setPage(0);
-    setSelected(new Set());
-  }, [query, usage, remote, accountFilter, activeTab]);
 
   // 后台批量删除状态追踪
   const activeDeleteOp = operations.find(
@@ -366,96 +319,6 @@ export function IcloudPage() {
     if (connection.connected) void refresh();
   }, [connection.connected]);
 
-  // 组装表格行数据
-  const allRows = useMemo<IcloudEmailRow[]>(() => {
-    const merged: IcloudEmailRow[] = [];
-    for (const acc of accounts) {
-      for (const email of acc.emails) {
-        merged.push({
-          ...email,
-          rowKey: emailRowKey(acc.accountId, email.id),
-          accountId: acc.accountId,
-          accountDisplayName: acc.displayName,
-        });
-      }
-    }
-    merged.sort((a, b) => {
-      const ta = Date.parse(a.createdAt);
-      const tb = Date.parse(b.createdAt);
-      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
-    });
-    return merged;
-  }, [accounts]);
-
-  const scopeRows = useMemo<IcloudEmailRow[]>(() => {
-    if (!isOverviewMode && selectedAccount) {
-      return selectedAccount.emails.map(email => ({
-        ...email,
-        rowKey: emailRowKey(selectedAccount.accountId, email.id),
-        accountId: selectedAccount.accountId,
-        accountDisplayName: selectedAccount.displayName,
-      }));
-    }
-    return allRows;
-  }, [isOverviewMode, selectedAccount, allRows]);
-
-  const accountScopedRows = useMemo<IcloudEmailRow[]>(() => {
-    if (!isOverviewMode || accountFilter === "all") return scopeRows;
-    return scopeRows.filter(row => row.accountId === accountFilter);
-  }, [isOverviewMode, accountFilter, scopeRows]);
-
-  const {
-    unused: unusedCount,
-    used: usedCount,
-    unknown: unknownCount,
-  } = useMemo(() => countUsage(accountScopedRows), [accountScopedRows]);
-
-  const hasFilters =
-    query.length > 0 ||
-    usage !== "all" ||
-    remote !== "all" ||
-    (isOverviewMode && accountFilter !== "all");
-
-  const filtered = useMemo(() => {
-    const keywords = searchText(query).trim().split(/\s+/).filter(Boolean);
-    return accountScopedRows.filter(row => {
-      if (usage !== "all" && row.usage !== usage) return false;
-      if (remote !== "all" && row.remoteState !== remote) return false;
-      if (!keywords.length) return true;
-      const fields = isOverviewMode
-        ? [row.email, row.accountDisplayName, row.label, row.cloudNote, row.localNote]
-        : [row.email, row.label, row.cloudNote, row.localNote];
-      const text = searchText(fields.join(" "));
-      return keywords.every(keyword => text.includes(keyword));
-    });
-  }, [accountScopedRows, usage, remote, query, isOverviewMode]);
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 50));
-  const currentPage = Math.min(page, pageCount - 1);
-  const visible = filtered.slice(currentPage * 50, currentPage * 50 + 50);
-  const selectedRows = filtered.filter(row => selected.has(row.rowKey));
-
-  // 当数据缩减或条目因状态变更离开当前筛选集时，钳制页码并清理不可见选中键，避免幽灵选区与跳页
-  useEffect(() => {
-    if (page > pageCount - 1) {
-      setPage(Math.max(0, pageCount - 1));
-    }
-  }, [page, pageCount]);
-
-  useEffect(() => {
-    setSelected(current => {
-      if (current.size === 0) return current;
-      const validKeys = new Set(filtered.map(row => row.rowKey));
-      let changed = false;
-      const next = new Set<string>();
-      for (const key of current) {
-        if (validKeys.has(key)) next.add(key);
-        else changed = true;
-      }
-      return changed ? next : current;
-    });
-  }, [filtered]);
-
   const combinedHistory = useMemo<CombinedHistoryEntry[]>(() => {
     if (!isOverviewMode && selectedAccount) {
       return selectedAccount.history.map(entry => ({
@@ -528,7 +391,6 @@ export function IcloudPage() {
 
   const handleAccountRemoved = (removedId: string) => {
     if (activeTab === removedId) setActiveTab("all");
-    if (accountFilter === removedId) setAccountFilter("all");
     if (edit?.accountId === removedId) setEdit(null);
   };
 
@@ -556,49 +418,6 @@ export function IcloudPage() {
     });
   };
 
-  const copyRows = async (keys: Set<string>, markUsed = false) => {
-    if (mutating) return;
-    const matched = filtered.filter(row => keys.has(row.rowKey));
-    const text = selectedEmailText(filtered, keys);
-    if (!text) return;
-    setMutating(true);
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-      if (markUsed) {
-        await updateLocalItems(
-          matched.map(row => ({ accountId: row.accountId, id: row.id })),
-          { usage: "used" }
-        );
-      }
-      notify.success(markUsed ? "已复制并标记为已使用" : "已复制，每行一个邮箱");
-    } catch (error) {
-      notify.error(
-        copied ? "邮箱已复制，但标记失败，请重试标记" : "复制失败，使用状态未改变",
-        error
-      );
-    } finally {
-      setMutating(false);
-    }
-  };
-
-  const markSelected = async (value: IcloudEmail["usage"]) => {
-    if (!selectedRows.length || mutating) return;
-    setMutating(true);
-    try {
-      await updateLocalItems(
-        selectedRows.map(row => ({ accountId: row.accountId, id: row.id })),
-        { usage: value }
-      );
-      notify.success(`已标记为${USAGE[value]}`);
-    } catch (error) {
-      notify.error("更新使用状态失败", error);
-    } finally {
-      setMutating(false);
-    }
-  };
-
   const openDelete = (text: string) => {
     setDeleteDialog(current => ({
       open: true,
@@ -608,22 +427,7 @@ export function IcloudPage() {
   };
 
   const handleDeleteSubmitted = (submittedSet: ReadonlySet<string>) => {
-    const latestAccounts = useKeeperStore.getState().icloud?.accounts ?? accounts;
-    const emailByKey = new Map<string, string>();
-    for (const acc of latestAccounts) {
-      for (const item of acc.emails) {
-        emailByKey.set(emailRowKey(acc.accountId, item.id), item.email.toLowerCase());
-      }
-    }
-    setSelected(
-      current =>
-        new Set(
-          [...current].filter(key => {
-            const email = emailByKey.get(key);
-            return email !== undefined && !submittedSet.has(email);
-          })
-        )
-    );
+    tableRef.current?.dropSubmitted(submittedSet);
     setDeleteDialog(current => ({ ...current, open: false }));
   };
 
@@ -640,43 +444,29 @@ export function IcloudPage() {
     }
   };
 
-  const toggleRow = (rowKey: string, checked: boolean) =>
-    setSelected(current => {
-      const next = new Set(current);
-      if (checked) next.add(rowKey);
-      else next.delete(rowKey);
-      return next;
-    });
+  const runtimeOf = (acc: IcloudAccountState): AccountRuntime => ({
+    action: getAccountAction(acc.accountId),
+    busy: isAccountBusy(acc),
+    running: isAccountRunning(acc),
+    effectiveStatus: effectiveAccountStatus(acc),
+    deletingNow: isAccountDeletingNow(acc),
+  });
 
-  // 派生状态
-  const selectedEffectiveStatus = selectedAccount
-    ? effectiveAccountStatus(selectedAccount)
-    : null;
-  const selectedActiveAction = selectedAccount
-    ? getAccountAction(selectedAccount.accountId)
-    : null;
-  const selectedBusy = selectedAccount ? isAccountBusy(selectedAccount) : false;
-  const selectedRunning = selectedAccount ? isAccountRunning(selectedAccount) : false;
-  const selectedNeedsLogin = selectedAccount ? isAccountNeedsLogin(selectedAccount) : false;
-  const selectedIndicator =
-    selectedAccount && selectedEffectiveStatus
-      ? statusIndicator(selectedEffectiveStatus, selectedRunning)
-      : null;
-  const selectedRoundRunning =
-    selectedActiveAction === "runNow" ||
-    (!selectedActiveAction && selectedEffectiveStatus === "running");
-  const selectedBatchProgress =
-    selectedAccount && selectedRoundRunning
-      ? parseBatchProgress(selectedAccount.lastMessage, selectedAccount.config)
-      : null;
-  const selectedCanRemove = Boolean(
-    selectedAccount &&
-      !disabled &&
-      !selectedBusy &&
-      !selectedAccount.browserOpen &&
-      !isDeletingBackground &&
-      !mutating
-  );
+  const panelProps = (acc: IcloudAccountState): AccountPanelProps => ({
+    account: acc,
+    runtime: runtimeOf(acc),
+    networkLabel: networkLabel(acc.config),
+    disabled,
+    mutating,
+    connected: connection.connected,
+    isDeletingBackground,
+    onPerform: action => void perform(acc.accountId, action),
+    onStop: () => void stopAccount(acc.accountId),
+    onConfig: () => openConfig(acc),
+    onRename: () => setRenameAccountId(acc.accountId),
+    onRemove: () => setRemoveAccountId(acc.accountId),
+    onAcknowledge: () => setAcknowledgeAccountId(acc.accountId),
+  });
 
   const tabOrder = useMemo(
     () => ["all", ...accounts.map(acc => acc.accountId)],
@@ -706,12 +496,7 @@ export function IcloudPage() {
     !isDeletingBackground &&
     (isOverviewMode
       ? accounts.some(acc => acc.bound && !isAccountBusy(acc))
-      : Boolean(selectedAccount && selectedAccount.bound && !selectedBusy));
-
-  const anySelectedRowAccountBusy = selectedRows.some(row => {
-    const owner = accountById.get(row.accountId);
-    return owner ? isAccountBusy(owner) : false;
-  });
+      : Boolean(selectedAccount && selectedAccount.bound && !isAccountBusy(selectedAccount)));
 
   const deleteRunningHeadline = cancellingDelete
     ? "正在停止后台批量删除，等待当前邮箱处理完成…"
@@ -721,44 +506,6 @@ export function IcloudPage() {
     ? "正在同步云端列表并准备后台批量删除…"
     : "正在后台批量删除 iCloud 邮箱…";
 
-  const selectedAccountCapReached = selectedAccount
-    ? isAccountCapReached(selectedAccount)
-    : false;
-  const selectedCloudCount = selectedAccount ? countCloudEmails(selectedAccount.emails) : 0;
-  const selectedMaxEmailCount = selectedAccount?.config.maxEmailCount ?? null;
-  const selectedHasOverrides = selectedAccount
-    ? hasAccountStrategyOverrides(selectedAccount.config)
-    : false;
-  const selectedRunningHeadline = selectedActiveAction
-    ? ACTION_RUNNING_TEXT[selectedActiveAction]
-    : selectedAccount?.status === "running"
-    ? `正在执行自动申请（${strategySummary(selectedAccount.config)}）…`
-    : "正在后台处理 iCloud 任务…";
-
-  const tableHeaders = isOverviewMode
-    ? [
-        "选择",
-        "邮箱",
-        "来源账户",
-        "iCloud 标签",
-        "iCloud 备注",
-        "本地备注",
-        "使用状态",
-        "云端状态",
-        "创建时间",
-        "操作",
-      ]
-    : [
-        "选择",
-        "邮箱",
-        "iCloud 标签",
-        "iCloud 备注",
-        "本地备注",
-        "使用状态",
-        "云端状态",
-        "创建时间",
-        "操作",
-      ];
 
   return (
     <Page>
@@ -1170,1202 +917,36 @@ export function IcloudPage() {
               accounts.length > 1 && "lg:grid-cols-2"
             )}
           >
-            {accounts.map(acc => {
-              const accAction = getAccountAction(acc.accountId);
-              const accBusy = isAccountBusy(acc);
-              const accRunning = isAccountRunning(acc);
-              const accEffectiveStatus = effectiveAccountStatus(acc);
-              const accNeedsLogin = isAccountNeedsLogin(acc);
-              const accIndicator = statusIndicator(accEffectiveStatus, accRunning);
-              const accRoundRunning =
-                accAction === "runNow" || (!accAction && accEffectiveStatus === "running");
-              const accBatchProgress = accRoundRunning
-                ? parseBatchProgress(acc.lastMessage, acc.config)
-                : null;
-              const {
-                unused: accUnused,
-                unknown: accUnknown,
-                used: accUsed,
-              } = countUsage(acc.emails);
-              const accCloudCount = countCloudEmails(acc.emails);
-              const accMaxCap = acc.config.maxEmailCount ?? null;
-              const accCapReached = isAccountCapReached(acc);
-              const accHasOverrides = hasAccountStrategyOverrides(acc.config);
-              const canRemove =
-                !disabled && !accBusy && !acc.browserOpen && !isDeletingBackground && !mutating;
-
-              return (
-                <section
-                  key={acc.accountId}
-                  aria-label={acc.displayName}
-                  className={cn(
-                    "relative overflow-hidden rounded-panel border bg-panel transition-colors",
-                    accRunning ? "border-info shadow-panel" : "border-subtle"
-                  )}
-                >
-                  {accRunning && (
-                    <div className="h-0.5 w-full overflow-hidden bg-info-soft">
-                      <div className="h-full w-full animate-pulse bg-info" />
-                    </div>
-                  )}
-
-                  <div className="space-y-2.5 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab(acc.accountId)}
-                          className="truncate text-sm font-medium text-primary hover:text-accent cursor-pointer"
-                          title={`进入 ${acc.displayName} 详情`}
-                        >
-                          {acc.displayName}
-                        </button>
-                        <Badge variant={accIndicator.badge} className="gap-1.5 px-2 py-0.5 font-medium">
-                          {accRunning ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <StatusDot status={accIndicator.dot} />
-                          )}
-                          {accRunning
-                            ? isAccountDeletingNow(acc)
-                              ? "正在删除"
-                              : "处理中"
-                            : STATUS[accEffectiveStatus]}
-                        </Badge>
-                        <Badge
-                          variant={acc.config.enabled ? "accent" : "neutral"}
-                          className="px-2 py-0.5 font-normal"
-                        >
-                          {acc.config.enabled ? "持续申请已开启" : "自动申请已关闭"}
-                        </Badge>
-                        {acc.config.overrides !== undefined && (
-                          <Badge variant="neutral" className="px-2 py-0.5 font-normal text-muted">
-                            {accHasOverrides ? "单独策略" : "沿用全局"}
-                          </Badge>
-                        )}
-                        {resolveSite(acc.config.site) === "global" && (
-                          <Badge variant="info" className="px-2 py-0.5 font-normal">
-                            icloud.com
-                          </Badge>
-                        )}
-                        {acc.browserOpen && (
-                          <Badge variant="warn" className="gap-1 px-2 py-0.5 font-normal">
-                            <StatusDot status="needs_login" />
-                            浏览器已打开
-                          </Badge>
-                        )}
-                      </div>
-                      <span
-                        className={cn(
-                          "text-2xs tabular",
-                          accCapReached ? "font-medium text-ok" : "text-muted"
-                        )}
-                        title={
-                          accMaxCap != null
-                            ? `云端现存 ${accCloudCount} 个 / 上限 ${accMaxCap} 个（本地共 ${acc.emails.length} 条）`
-                            : undefined
-                        }
-                      >
-                        {accMaxCap != null
-                          ? `云端 ${accCloudCount} / ${accMaxCap}`
-                          : `邮箱 ${acc.emails.length} 个`}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-subtle bg-sunken/60 px-2.5 py-2 text-xs text-secondary tabular">
-                      <span className="min-w-0 break-all">
-                        {strategySummary(acc.config)} · {networkLabel(acc.config)} ·{" "}
-                        {SITE_DOMAIN[resolveSite(acc.config.site)]}
-                      </span>
-                      <span>{scheduleSummaryText(acc)}</span>
-                      {acc.cooldownUntil && (
-                        <span className="text-warn">冷却至：{time(acc.cooldownUntil)}</span>
-                      )}
-                      <span>最近同步：{time(acc.lastSyncAt)}</span>
-                      <span className="text-muted">
-                        库存：<span className="font-medium text-ok">未使用 {accUnused}</span> · 待确认{" "}
-                        {accUnknown} · 已使用 {accUsed}
-                      </span>
-                    </div>
-
-                    {accBatchProgress && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-2xs text-info tabular">
-                          <span>本轮申请进度</span>
-                          <span>
-                            {accBatchProgress.current} / {accBatchProgress.total}
-                          </span>
-                        </div>
-                        <Progress value={accBatchProgress.percent} className="h-1.5" />
-                      </div>
-                    )}
-
-                    <p
-                      role="status"
-                      className={cn(
-                        "truncate text-xs",
-                        accRunning ? "font-medium text-info" : "text-muted"
-                      )}
-                      title={acc.lastMessage}
-                    >
-                      {acc.lastMessage || "尚未同步，请点击「打开登录」完成 Apple ID 登录后同步列表。"}
-                    </p>
-
-                    {acc.config.enabled && accNeedsLogin && (
-                      <div
-                        role="alert"
-                        className="rounded-control border border-warn bg-warn-soft px-2.5 py-1.5 text-xs text-warn"
-                      >
-                        自动申请已开启，但 iCloud 尚未登录或登录已失效。请点击“打开登录”完成登录并同步列表。
-                      </div>
-                    )}
-
-                    {acc.pendingEmail && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warn bg-warn-soft px-2.5 py-1.5 text-xs text-warn">
-                        <span className="truncate">
-                          待核对地址：<strong className="font-mono">{acc.pendingEmail}</strong>
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-2xs"
-                            disabled={disabled || accBusy}
-                            onClick={() => void perform(acc.accountId, "sync")}
-                          >
-                            同步列表核对
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-2xs"
-                            disabled={disabled || accBusy}
-                            onClick={() => setAcknowledgeAccountId(acc.accountId)}
-                          >
-                            我已在 iCloud 核对结果
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-
-                    {acc.config.enabled &&
-                      acc.status === "paused" &&
-                      !accNeedsLogin &&
-                      !acc.pendingEmail && (
-                        <div
-                          role="alert"
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warn bg-warn-soft px-2.5 py-1.5 text-xs text-warn"
-                        >
-                          <span>自动申请已因页面或列表格式异常暂停，请检查后同步恢复。</span>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-2xs"
-                            disabled={disabled || accBusy}
-                            onClick={() => void perform(acc.accountId, "sync")}
-                          >
-                            同步列表
-                          </Button>
-                        </div>
-                      )}
-
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-subtle pt-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        disabled={disabled || accBusy}
-                        onClick={() => void perform(acc.accountId, "open")}
-                      >
-                        {accAction === "open" ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <ExternalLink className="size-3" />
-                        )}
-                        打开登录
-                      </Button>
-                      {acc.browserOpen && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-xs"
-                          disabled={!connection.connected || accBusy}
-                          onClick={() => void perform(acc.accountId, "close")}
-                        >
-                          {accAction === "close" ? (
-                            <Loader2 className="size-3 animate-spin" />
-                          ) : (
-                            <Square className="size-3" />
-                          )}
-                          关闭浏览器
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        disabled={disabled || accBusy}
-                        onClick={() => void perform(acc.accountId, "sync")}
-                      >
-                        <RefreshCw
-                          className={cn("size-3", accAction === "sync" && "animate-spin")}
-                        />
-                        同步
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="h-7 px-2.5 text-xs"
-                        title={
-                          accCapReached && accMaxCap != null
-                            ? `已达到单账号邮箱上限（${accCloudCount} / ${accMaxCap}），删除部分邮箱或调高上限后可继续`
-                            : "跳过本地冷却立即执行；成功申请后重新计时，零成功保留原冷却和下次自动申请时间"
-                        }
-                        disabled={
-                          disabled || Boolean(accAction) || isDeletingBackground || accCapReached
-                        }
-                        onClick={() => void perform(acc.accountId, "runNow")}
-                      >
-                        {accRoundRunning ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <Play className="size-3" />
-                        )}
-                        立即执行
-                      </Button>
-                      {acc.config.enabled && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={accRunning ? "danger" : "outline"}
-                          className="h-7 px-2 text-xs"
-                          disabled={!connection.connected}
-                          onClick={() => void stopAccount(acc.accountId)}
-                        >
-                          <Square className="size-3" />
-                          停止自动申请
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => openConfig(acc)}
-                      >
-                        <SlidersHorizontal className="size-3" />
-                        设置
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs"
-                        disabled={disabled || mutating}
-                        onClick={() => setRenameAccountId(acc.accountId)}
-                      >
-                        <Pencil className="size-3" />
-                        重命名
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="ml-auto h-7 px-2 text-xs text-danger"
-                        title={
-                          canRemove
-                            ? "移除此 iCloud 账号"
-                            : "账号正在执行任务或浏览器仍打开，请先关闭浏览器并等待任务结束"
-                        }
-                        disabled={!canRemove}
-                        onClick={() => setRemoveAccountId(acc.accountId)}
-                      >
-                        <Trash2 className="size-3" />
-                        移除
-                      </Button>
-                    </div>
-                  </div>
-                </section>
-              );
-            })}
+            {accounts.map(acc => (
+              <IcloudAccountCard
+                key={acc.accountId}
+                {...panelProps(acc)}
+                onOpenDetail={() => setActiveTab(acc.accountId)}
+              />
+            ))}
           </div>
         )}
 
         {/* 单账号视图：单账号全部操作与状态收拢在同一面板内 */}
-        {!isOverviewMode && selectedAccount && selectedIndicator && (
-          <>
-            <section
-              aria-label={`账号详情：${selectedAccount.displayName}`}
-              className={cn(
-                "relative overflow-hidden rounded-panel border bg-panel transition-colors",
-                selectedRunning ? "border-info shadow-panel" : "border-subtle"
-              )}
-            >
-              {selectedRunning && (
-                <div className="h-1 w-full overflow-hidden bg-info-soft">
-                  <div className="h-full w-full animate-pulse bg-info" />
-                </div>
-              )}
-
-              <div className="space-y-3 p-4">
-                {/* 账号身份与生命周期管理 */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-sm font-semibold text-primary">
-                      {selectedAccount.displayName}
-                    </span>
-                    <Badge
-                      variant={selectedIndicator.badge}
-                      className="gap-1.5 px-2.5 py-0.5 font-medium"
-                    >
-                      {selectedRunning ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <StatusDot status={selectedIndicator.dot} />
-                      )}
-                      {selectedRunning
-                        ? isAccountDeletingNow(selectedAccount)
-                          ? "正在删除"
-                          : "处理中"
-                        : STATUS[selectedEffectiveStatus ?? selectedAccount.status]}
-                    </Badge>
-                    <Badge
-                      variant={selectedAccount.config.enabled ? "accent" : "neutral"}
-                      className="px-2 py-0.5 font-normal"
-                    >
-                      {selectedAccount.config.enabled ? "持续申请已开启" : "自动申请已关闭"}
-                    </Badge>
-                    {selectedAccount.config.overrides !== undefined && (
-                      <Badge variant="neutral" className="px-2 py-0.5 font-normal text-muted">
-                        {selectedHasOverrides ? "单独策略" : "沿用全局"}
-                      </Badge>
-                    )}
-                    {resolveSite(selectedAccount.config.site) === "global" && (
-                      <Badge variant="info" className="px-2 py-0.5 font-normal">
-                        icloud.com
-                      </Badge>
-                    )}
-                    {selectedAccount.browserOpen && (
-                      <Badge variant="warn" className="gap-1.5 px-2 py-0.5 font-normal">
-                        <StatusDot status="needs_login" />
-                        专用浏览器已打开
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-xs"
-                      disabled={disabled || mutating}
-                      onClick={() => setRenameAccountId(selectedAccount.accountId)}
-                    >
-                      <Pencil className="size-3" />
-                      重命名
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-xs text-danger"
-                      title={
-                        selectedCanRemove
-                          ? "移除此 iCloud 账号"
-                          : "账号正在执行任务或浏览器仍打开，请先关闭浏览器并等待任务结束"
-                      }
-                      disabled={!selectedCanRemove}
-                      onClick={() => setRemoveAccountId(selectedAccount.accountId)}
-                    >
-                      <Trash2 className="size-3" />
-                      移除账号
-                    </Button>
-                  </div>
-                </div>
-
-                {/* 单账号专属操作条：左侧浏览器与同步，右侧申请与策略 */}
-                <div
-                  role="toolbar"
-                  aria-label="单账号操作栏"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-subtle bg-sunken/50 px-3 py-2"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      disabled={disabled || selectedBusy}
-                      onClick={() => void perform(selectedAccount.accountId, "open")}
-                    >
-                      {selectedActiveAction === "open" ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <ExternalLink className="size-3.5" />
-                      )}
-                      打开 iCloud / 登录
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      disabled={
-                        !connection.connected || selectedBusy || !selectedAccount.browserOpen
-                      }
-                      onClick={() => void perform(selectedAccount.accountId, "close")}
-                    >
-                      {selectedActiveAction === "close" ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Square className="size-3.5" />
-                      )}
-                      关闭浏览器
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      disabled={disabled || selectedBusy}
-                      onClick={() => void perform(selectedAccount.accountId, "sync")}
-                    >
-                      <RefreshCw
-                        className={cn(
-                          "size-3.5",
-                          selectedActiveAction === "sync" && "animate-spin"
-                        )}
-                      />
-                      同步列表
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      onClick={() => openConfig(selectedAccount)}
-                    >
-                      <SlidersHorizontal className="size-3.5" />
-                      申请设置
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      title={
-                        selectedAccountCapReached && selectedMaxEmailCount != null
-                          ? `已达到单账号邮箱上限（${selectedCloudCount} / ${selectedMaxEmailCount}），无法继续申请`
-                          : undefined
-                      }
-                      disabled={
-                        disabled ||
-                        selectedBusy ||
-                        !selectedAccount.bound ||
-                        !!selectedAccount.pendingEmail ||
-                        selectedAccountCapReached
-                      }
-                      onClick={() => void perform(selectedAccount.accountId, "create")}
-                    >
-                      {selectedActiveAction === "create" ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Plus className="size-3.5" />
-                      )}
-                      申请 1 个
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="h-8 text-xs"
-                      title={
-                        selectedAccountCapReached && selectedMaxEmailCount != null
-                          ? `已达到单账号邮箱上限（${selectedCloudCount} / ${selectedMaxEmailCount}），删除部分邮箱或调高上限后可继续`
-                          : "跳过本地冷却立即执行；成功申请后重新计时，零成功保留原冷却和下次自动申请时间"
-                      }
-                      disabled={
-                        disabled ||
-                        Boolean(selectedActiveAction) ||
-                        isDeletingBackground ||
-                        selectedAccountCapReached
-                      }
-                      onClick={() => void perform(selectedAccount.accountId, "runNow")}
-                    >
-                      {selectedRoundRunning ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Play className="size-3.5" />
-                      )}
-                      立即执行一轮
-                    </Button>
-                    {selectedAccount.config.enabled && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={selectedRunning ? "danger" : "outline"}
-                        className="h-8 text-xs"
-                        disabled={!connection.connected}
-                        onClick={() => void stopAccount(selectedAccount.accountId)}
-                      >
-                        <Square className="size-3" />
-                        停止自动申请
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {selectedRunning && !isDeletingBackground && (
-                  <div className="rounded-control border border-info bg-info-soft px-3.5 py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 font-medium text-info">
-                        <Activity className="size-4 shrink-0 animate-pulse" />
-                        <span>{selectedRunningHeadline}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {selectedBatchProgress && (
-                          <Badge variant="info" className="tabular">
-                            本轮进度 {selectedBatchProgress.current} / {selectedBatchProgress.total}
-                          </Badge>
-                        )}
-                        {selectedAccount.pendingEmail && (
-                          <Badge variant="warn" className="font-mono font-normal">
-                            待确认：{selectedAccount.pendingEmail}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                    {selectedBatchProgress && (
-                      <div className="mt-2">
-                        <Progress value={selectedBatchProgress.percent} className="h-1.5" />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-2.5 rounded-control border border-subtle bg-sunken/60 p-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-muted">
-                      <SlidersHorizontal className="size-3" />
-                      <span>申请策略与网络</span>
-                    </div>
-                    <p className="font-medium text-primary">
-                      {strategySummary(selectedAccount.config)} ·{" "}
-                      <span className="break-all font-normal text-secondary">
-                        {networkLabel(selectedAccount.config)} ·{" "}
-                        {SITE_DOMAIN[resolveSite(selectedAccount.config.site)]}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-muted">
-                      <Tag className="size-3" />
-                      <span>默认标签与云端备注</span>
-                    </div>
-                    <p
-                      className="truncate text-secondary"
-                      title={`${selectedAccount.config.label}${
-                        selectedAccount.config.note ? ` · ${selectedAccount.config.note}` : ""
-                      }`}
-                    >
-                      标签：
-                      <strong className="font-medium text-primary">
-                        {selectedAccount.config.label || "—"}
-                      </strong>
-                      {selectedAccount.config.note
-                        ? ` · 备注：${selectedAccount.config.note}`
-                        : " · 无固定备注"}
-                    </p>
-                  </div>
-
-                  <div className="space-y-1 tabular">
-                    <div className="flex items-center gap-1.5 text-muted">
-                      <Clock className="size-3" />
-                      <span>调度计划</span>
-                    </div>
-                    <div className="flex flex-col gap-0.5 text-secondary">
-                      <span>{scheduleSummaryText(selectedAccount)}</span>
-                      {selectedAccount.cooldownUntil && (
-                        <span className="text-warn">
-                          冷却至：{time(selectedAccount.cooldownUntil)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1 tabular">
-                    <div className="flex items-center gap-1.5 text-muted">
-                      <ShieldCheck className="size-3" />
-                      <span>同步与库存统计</span>
-                    </div>
-                    <div className="flex flex-col gap-0.5 text-secondary">
-                      <div className="flex items-center justify-between gap-2">
-                        <span>最近同步：{time(selectedAccount.lastSyncAt)}</span>
-                        {selectedMaxEmailCount != null && (
-                          <span
-                            className={cn(
-                              "font-medium",
-                              selectedAccountCapReached ? "text-ok" : "text-primary"
-                            )}
-                          >
-                            上限 {selectedCloudCount} / {selectedMaxEmailCount}
-                          </span>
-                        )}
-                      </div>
-                      {selectedMaxEmailCount != null && (
-                        <Progress
-                          aria-label="单账号邮箱上限进度"
-                          value={Math.min(
-                            100,
-                            Math.round((selectedCloudCount / selectedMaxEmailCount) * 100)
-                          )}
-                          className="my-0.5 h-1.5"
-                        />
-                      )}
-                      <span className="text-muted">
-                        库存：
-                        <span className="font-medium text-ok">未使用 {unusedCount}</span> · 待确认{" "}
-                        {unknownCount} · 已使用 {usedCount}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                  <span
-                    role="status"
-                    className={cn(
-                      "font-medium",
-                      selectedRunning ? "text-info" : "text-secondary"
-                    )}
-                  >
-                    {selectedAccount.lastMessage ||
-                      "请在专用浏览器中手动登录，勾选“保持登录/信任此浏览器”后同步列表。"}
-                  </span>
-                  {["not_logged_in", "needs_login"].includes(selectedAccount.status) &&
-                    selectedAccount.lastMessage && (
-                      <span>
-                        登录时请勾选“保持登录 / 信任此浏览器”，以便关闭窗口后继续申请。
-                      </span>
-                    )}
-                  {selectedAccount.browserOpen &&
-                    selectedAccount.config.enabled &&
-                    !selectedAccount.busy && (
-                      <span className="text-warn">
-                        手动浏览器打开期间自动申请暂停，关闭浏览器后继续。
-                      </span>
-                    )}
-                </div>
-              </div>
-            </section>
-
-            {selectedAccountCapReached && selectedMaxEmailCount != null && !selectedNeedsLogin && (
-              <div
-                role="status"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-ok/40 bg-ok-soft px-4 py-2.5 text-xs text-ok"
-              >
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="size-4 shrink-0" />
-                  <span>
-                    {selectedAccount.config.enabled
-                      ? `当前云端已有 ${selectedCloudCount} 个邮箱，已达到单账号邮箱上限（${selectedMaxEmailCount} 个），自动申请已暂停。删除部分邮箱使其低于上限或调高上限后将自动恢复。`
-                      : `当前云端已有 ${selectedCloudCount} 个邮箱，已达到单账号邮箱上限（${selectedMaxEmailCount} 个），已停止继续申请。删除部分邮箱使其低于上限或调高上限后可继续申请。`}
-                  </span>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={() => openConfig(selectedAccount)}
-                >
-                  调整上限
-                </Button>
-              </div>
-            )}
-
-            {selectedAccount.config.enabled && selectedNeedsLogin && (
-              <div
-                role="alert"
-                className="rounded-panel border border-warn bg-warn-soft px-4 py-2.5 text-xs leading-5 text-warn"
-              >
-                自动申请已开启，但 iCloud 尚未登录或登录已失效。请点击“打开 iCloud /
-                登录”，登录并同步成功后等待 {selectedAccount.config.intervalMinutes}{" "}
-                分钟开始申请；请关闭专用浏览器，以便后台自动运行。
-              </div>
-            )}
-
-            {selectedAccount.pendingEmail && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-warn bg-warn-soft px-4 py-2.5 text-xs text-warn">
-                <p>
-                  待核对地址：
-                  <strong className="font-mono">{selectedAccount.pendingEmail}</strong>。
-                  {selectedAccount.busy
-                    ? "正在处理，完成后自动同步确认结果…"
-                    : selectedAccount.nextRunAt
-                    ? `将于 ${time(selectedAccount.nextRunAt)} 自动同步核对，期间不会重复创建；也可立即点击“同步列表核对”。`
-                    : "请点击“同步列表核对”与 iCloud 核对；若云端未找到该地址，同步后将自动清除待核对标记。"}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={disabled || selectedBusy}
-                    onClick={() => void perform(selectedAccount.accountId, "sync")}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "size-3.5",
-                        selectedActiveAction === "sync" && "animate-spin"
-                      )}
-                    />
-                    同步列表核对
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={disabled || selectedBusy}
-                    onClick={() => setAcknowledgeAccountId(selectedAccount.accountId)}
-                  >
-                    我已在 iCloud 核对结果
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {selectedAccount.config.enabled &&
-              selectedAccount.status === "paused" &&
-              !selectedNeedsLogin &&
-              !selectedAccount.pendingEmail && (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-warn bg-warn-soft px-4 py-2.5 text-xs text-warn"
-                >
-                  <p>
-                    自动申请已因页面或列表格式异常暂停，请打开 iCloud 检查页面后点击“同步列表”恢复。
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    disabled={disabled || selectedBusy}
-                    onClick={() => void perform(selectedAccount.accountId, "sync")}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "size-3.5",
-                        selectedActiveAction === "sync" && "animate-spin"
-                      )}
-                    />
-                    同步列表
-                  </Button>
-                </div>
-              )}
-          </>
+        {!isOverviewMode && selectedAccount && (
+          <IcloudAccountDetail {...panelProps(selectedAccount)} />
         )}
 
         {/* 邮箱筛选与数据表（总览与单账号共用，总览模式包含来源账户筛选与列） */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-64 sm:w-72">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted"
-              />
-              <Input
-                id="icloud-search"
-                className="h-8 pl-8 text-xs"
-                aria-label="搜索邮箱"
-                placeholder={
-                  isOverviewMode
-                    ? "搜索邮箱、账户、标签或备注（空格分隔多词）…"
-                    : "搜索邮箱、标签或备注（空格分隔多词）…"
-                }
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-              />
-            </div>
-
-            {isOverviewMode && (
-              <select
-                id="icloud-account-filter"
-                aria-label="来源账户筛选"
-                className={filterSelectClass}
-                value={accountFilter}
-                onChange={event => setAccountFilter(event.target.value)}
-              >
-                <option value="all">全部账户</option>
-                {accounts.map(acc => (
-                  <option key={acc.accountId} value={acc.accountId}>
-                    {acc.displayName} ({acc.emails.length})
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <div className="flex items-center rounded-control border border-subtle bg-sunken p-0.5 text-xs tabular">
-              {(
-                [
-                  { key: "all", label: "全部", count: accountScopedRows.length },
-                  { key: "unused", label: "未使用", count: unusedCount },
-                  { key: "unknown", label: "待确认", count: unknownCount },
-                  { key: "used", label: "已使用", count: usedCount },
-                ] as const
-              ).map(tab => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setUsage(tab.key)}
-                  className={cn(
-                    "rounded-chip px-2 py-1 text-xs transition-colors cursor-pointer",
-                    usage === tab.key
-                      ? "bg-panel font-medium text-primary shadow-panel"
-                      : "text-muted hover:text-secondary"
-                  )}
-                >
-                  {tab.label} <span className="opacity-75">({tab.count})</span>
-                </button>
-              ))}
-            </div>
-
-            <select
-              id="icloud-usage-filter"
-              aria-label="使用状态筛选"
-              className={`${filterSelectClass} sr-only`}
-              value={usage}
-              onChange={event => setUsage(event.target.value)}
-            >
-              <option value="all">全部使用状态</option>
-              {Object.entries(USAGE).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              id="icloud-remote-filter"
-              aria-label="云端状态筛选"
-              className={filterSelectClass}
-              value={remote}
-              onChange={event => setRemote(event.target.value)}
-            >
-              <option value="all">全部云端状态</option>
-              {Object.entries(REMOTE).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-
-            {hasFilters && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2.5 text-xs text-muted hover:text-primary"
-                onClick={() => {
-                  setQuery("");
-                  setUsage("all");
-                  setRemote("all");
-                  setAccountFilter("all");
-                }}
-              >
-                <X className="size-3.5" />
-                清除筛选
-              </Button>
-            )}
-
-            <span className="ml-auto flex items-center gap-1.5 text-xs text-muted tabular">
-              <Filter className="size-3" />
-              共 {scopeRows.length} 个 · 筛选 {filtered.length} 个 · 已选{" "}
-              <strong
-                className={cn(
-                  "font-medium",
-                  selectedRows.length > 0 ? "text-accent" : "text-secondary"
-                )}
-              >
-                {selectedRows.length}
-              </strong>{" "}
-              个
-            </span>
-          </div>
-
-          <div className="overflow-hidden rounded-panel border border-line bg-panel">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-subtle bg-sunken px-3 py-1.5 text-xs">
-              <div className="flex flex-wrap items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  onClick={() =>
-                    setSelected(new Set([...selected, ...visible.map(row => row.rowKey)]))
-                  }
-                >
-                  选择当前页
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => setSelected(new Set(filtered.map(row => row.rowKey)))}
-                >
-                  选择全部筛选结果
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  disabled={!selectedRows.length}
-                  onClick={() => setSelected(new Set())}
-                >
-                  清空选择
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2.5 text-xs text-danger"
-                  disabled={!canBatchDelete}
-                  onClick={() => openDelete(selectedEmailText(filtered, selected))}
-                >
-                  <Trash2 className="size-3.5" />
-                  批量删除
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2.5 text-xs"
-                  disabled={!selectedRows.length || mutating}
-                  onClick={() => void copyRows(selected)}
-                >
-                  <Copy className="size-3.5" />
-                  复制选中
-                </Button>
-                <Button
-                  size="sm"
-                  variant={selectedRows.length ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  disabled={
-                    !selectedRows.length ||
-                    disabled ||
-                    mutating ||
-                    anySelectedRowAccountBusy
-                  }
-                  onClick={() => void copyRows(selected, true)}
-                >
-                  复制并标记已使用
-                </Button>
-                <div className="mx-0.5 hidden h-3.5 w-px bg-subtle sm:block" />
-                {(["unused", "used", "unknown"] as const).map(value => (
-                  <Button
-                    key={value}
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs"
-                    disabled={
-                      !selectedRows.length ||
-                      disabled ||
-                      mutating ||
-                      anySelectedRowAccountBusy
-                    }
-                    onClick={() => void markSelected(value)}
-                  >
-                    标记{USAGE[value]}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-subtle bg-sunken/50 text-xs text-muted">
-                  <tr>
-                    {tableHeaders.map(label => (
-                      <th key={label} className="whitespace-nowrap px-3 py-2 font-medium">
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-subtle bg-panel">
-                  {visible.map(row => {
-                    const isRowSelected = selected.has(row.rowKey);
-                    const ownerAcc = accountById.get(row.accountId);
-                    const rowBusy = ownerAcc ? isAccountBusy(ownerAcc) : false;
-                    return (
-                      <tr
-                        key={row.rowKey}
-                        className={cn(
-                          "transition-colors hover:bg-hover",
-                          isRowSelected && "bg-accent-soft/40"
-                        )}
-                      >
-                        <td className="px-3 py-2">
-                          <Checkbox
-                            aria-label={`选择 ${row.email}`}
-                            checked={isRowSelected}
-                            onCheckedChange={checked => toggleRow(row.rowKey, checked === true)}
-                          />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-primary">
-                          {row.email}
-                        </td>
-                        {isOverviewMode && (
-                          <td className="whitespace-nowrap px-3 py-2">
-                            <Badge
-                              variant="neutral"
-                              className="max-w-36 truncate font-normal"
-                              title={row.accountDisplayName}
-                            >
-                              {row.accountDisplayName}
-                            </Badge>
-                          </td>
-                        )}
-                        <td
-                          className="max-w-40 truncate px-3 py-2 text-xs text-secondary"
-                          title={row.label}
-                        >
-                          {row.label}
-                        </td>
-                        <td
-                          className="max-w-48 truncate px-3 py-2 text-xs text-secondary"
-                          title={row.cloudNote}
-                        >
-                          {row.cloudNote || "—"}
-                        </td>
-                        <td
-                          className="max-w-48 truncate px-3 py-2 text-xs text-secondary"
-                          title={row.localNote}
-                        >
-                          {row.localNote || "—"}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <Badge
-                            variant={
-                              row.usage === "unused"
-                                ? "ok"
-                                : row.usage === "used"
-                                ? "neutral"
-                                : "warn"
-                            }
-                            className="font-normal"
-                          >
-                            {USAGE[row.usage]}
-                          </Badge>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <Badge
-                            variant={
-                              row.remoteState === "active"
-                                ? "ok"
-                                : row.remoteState === "missing"
-                                ? "danger"
-                                : "neutral"
-                            }
-                            className="font-normal"
-                          >
-                            {REMOTE[row.remoteState]}
-                          </Badge>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted tabular">
-                          {time(row.createdAt)}
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center">
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={`复制 ${row.email}`}
-                              disabled={mutating}
-                              onClick={() => void copyRows(new Set([row.rowKey]))}
-                            >
-                              <Copy className="size-3.5" />
-                            </Button>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={`编辑 ${row.email} 的本地备注`}
-                              disabled={disabled || mutating || rowBusy}
-                              onClick={() =>
-                                setEdit({
-                                  accountId: row.accountId,
-                                  accountDisplayName: row.accountDisplayName,
-                                  id: row.id,
-                                  email: row.email,
-                                  note: row.localNote,
-                                })
-                              }
-                            >
-                              <Pencil className="size-3.5" />
-                            </Button>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-danger"
-                              aria-label={`删除 ${row.email}`}
-                              disabled={
-                                disabled ||
-                                rowBusy ||
-                                isDeletingBackground ||
-                                !!ownerAcc?.pendingEmail
-                              }
-                              onClick={() => openDelete(row.email)}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {!visible.length && (
-                <p className="p-8 text-center text-xs text-muted">
-                  {scopeRows.length
-                    ? "没有符合筛选条件的邮箱"
-                    : "登录后同步列表，已有邮箱将标为待确认"}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between border-t border-subtle bg-sunken/40 px-3 py-1.5 text-xs text-muted tabular">
-              <span>每页 50 条</span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  disabled={currentPage === 0}
-                  onClick={() => setPage(currentPage - 1)}
-                >
-                  上一页
-                </Button>
-                <span>
-                  {currentPage + 1} / {pageCount}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-xs"
-                  disabled={currentPage + 1 >= pageCount}
-                  onClick={() => setPage(currentPage + 1)}
-                >
-                  下一页
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <IcloudEmailTable
+          ref={tableRef}
+          accounts={accounts}
+          accountById={accountById}
+          scopeAccount={isOverviewMode ? null : selectedAccount}
+          scopeKey={activeTab}
+          isAccountBusy={isAccountBusy}
+          isDeletingBackground={isDeletingBackground}
+          canBatchDelete={canBatchDelete}
+          onOpenDelete={openDelete}
+          onEditNote={setEdit}
+          onUpdateLocal={updateLocalItems}
+          {...mutation}
+        />
 
         {/* 最近操作历史（单账号视图仅显示该账号，总览视图汇总全部账号并带账户标签） */}
         {!!combinedHistory.length && (
